@@ -871,12 +871,14 @@ namespace DataGeneration
             File.WriteAllLines(this.filePath, lines, new UTF8Encoding(false));
         }
 
-        public int GetNextLocation(LocationSetting[] settings)
+        public int GetNextLocation(LocationSetting[] settings) => GetNextLocation(settings, -1);
+
+        private int GetNextLocation(LocationSetting[] settings, int excludeIndex)
         {
             for (int i = 0; i < this.Locations.Count; i++)
             {
                 int idx = (i + this.index + 1) % this.Locations.Count;
-                if (!this.Locations[idx].Rendered && settings.Any(setting => this.Locations[idx].Setting == setting))
+                if (idx != excludeIndex && !this.Locations[idx].Rendered && settings.Any(setting => this.Locations[idx].Setting == setting))
                 {
                     this.index = idx;
                     return idx;
@@ -885,10 +887,12 @@ namespace DataGeneration
             return -1;
         }
 
-        public int GetNextLocation(DataGenerator.GroundViewOption groundView)
+        public int GetNextLocation(DataGenerator.GroundViewOption groundView) => GetNextLocation(groundView, -1);
+
+        internal int GetNextLocation(DataGenerator.GroundViewOption groundView, int excludeIndex)
         {
-            if (groundView == DataGenerator.GroundViewOption.Drone) return this.GetNextLocation(new[] { LocationSetting.Drone });
-            else return this.GetNextLocation(new[] { LocationSetting.Urban, LocationSetting.Rural });
+            if (groundView == DataGenerator.GroundViewOption.Drone) return this.GetNextLocation(new[] { LocationSetting.Drone }, excludeIndex);
+            else return this.GetNextLocation(new[] { LocationSetting.Urban, LocationSetting.Rural }, excludeIndex);
         }
 
         public void SaveCheckpoint(MetadataLogger metadataLogger, bool force)
@@ -1390,9 +1394,12 @@ namespace DataGeneration
             else if (groundView == GroundViewOption.Drone) dataPathGroundView = GlobalConfig.Config.Paths.DataDroneView;
 
             // Get the index of the first location
+            bool useMapTargets = location == LocationOption.MapBased && groundView != GroundViewOption.None;
             int i = 0;
-            if (location == LocationOption.MapBased && groundView != GroundViewOption.None) i = renderTargets.GetNextLocation(groundView);
+            if (useMapTargets) i = renderTargets.GetNextLocation(groundView);
             else if (location == LocationOption.Random && groundView != GroundViewOption.None) i = GlobalConfig.Config.Random.NumberOfRandomLocations - 1;
+
+            Vector3? groundToRestore = null;
 
             // Enable No-Clip and FPV
             gameState.EnableNoClip();
@@ -1403,6 +1410,7 @@ namespace DataGeneration
                 // Iterate over all locations that have not been rendered yet
                 while (i >= 0)
                 {
+                    int next = useMapTargets ? renderTargets.GetNextLocation(groundView, excludeIndex: i) : i - 1;
                     var pending = groundView == GroundViewOption.Panorama && GlobalConfig.Config.Generation.OverlapPanoramaReplay
                         ? new ReplayWindow() : null;
                     // Set the file name
@@ -1418,7 +1426,11 @@ namespace DataGeneration
 
                         // Change the position of the player
                         Vector3 randomRotation = new Vector3(0f, 0f, 0f);
-                        if (location == LocationOption.MapBased) GameData.TeleportPlayer(renderTargets.Locations[i].Position, renderTargets.Locations[i], gameState);
+                        if (location == LocationOption.MapBased)
+                        {
+                            GameData.TeleportPlayer(renderTargets.Locations[i].Position, renderTargets.Locations[i], gameState);
+                            groundToRestore = null;
+                        }
                         else if (location == LocationOption.Random) randomRotation = GameData.TeleportPlayerRandom(gameState);
 
                         // Enable scene freeze
@@ -1460,6 +1472,7 @@ namespace DataGeneration
                         Vector3 cameraRotation = new Vector3(rot.X, rot.Y, rot.Z);
 
                         // Move the player to the camera position so that meshes further away are loaded
+                        groundToRestore = groundPosition;
                         GameData.TeleportPlayer(cameraPosition, null, gameState);
 
                         // Enable scene freeze and visual modifier
@@ -1477,35 +1490,45 @@ namespace DataGeneration
                             gameState.DisableFreeze();
                             gameState.DisableVisualModifier();
 
-                            // Move the player back to the ground
-                            GameData.TeleportPlayer(groundPosition, null, gameState);
+                            // A planned panorama can go straight from overhead to its next ground station.
+                            bool skipReturn = useMapTargets && groundView == GroundViewOption.Panorama && next >= 0;
+                            if (!skipReturn)
+                            {
+                                GameData.TeleportPlayer(groundPosition, null, gameState);
+                                groundToRestore = null;
+                            }
                         }
                     }
 
                     pending?.Drain();
 
                     // Mark the location as rendered, save the locations to the file, and sort the metadata
-                    if (location == LocationOption.MapBased && groundView != GroundViewOption.None)
+                    if (useMapTargets)
                     {
                         renderTargets.Locations[i].Rendered = true;
                         renderTargets.SaveCheckpoint(metadataLogger, GlobalConfig.Config.Generation.OverlapMetricVerification
                             && groundView == GroundViewOption.Panorama && aerialView == AerialViewOption.Corresponding);
                     }
 
-                    // Get the index of the first location
-                    if (location == LocationOption.MapBased && groundView != GroundViewOption.None) i = renderTargets.GetNextLocation(groundView);
-                    else i--;
+                    i = next;
                 }
             }
             finally
             {
-                // Disable No-Clip and FPV
-                gameState.DisableNoClip();
-                gameState.DisableFpv();
+                try
+                {
+                    // Replay, checkpointing, or the next teleport can fail while the player is still overhead.
+                    if (groundToRestore.HasValue) GameData.TeleportPlayer(groundToRestore.Value, null, gameState);
+                }
+                finally
+                {
+                    gameState.DisableNoClip();
+                    gameState.DisableFpv();
+                }
             }
             
             // Save the render targets to the file and sort the metadata
-            if (location == LocationOption.MapBased && groundView != GroundViewOption.None) renderTargets.SaveCheckpoint(metadataLogger, true);
+            if (useMapTargets) renderTargets.SaveCheckpoint(metadataLogger, true);
         }
     }
 
