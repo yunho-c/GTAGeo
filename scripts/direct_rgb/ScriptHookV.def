@@ -1,0 +1,4 @@
+LIBRARY ScriptHookV.dll
+EXPORTS
+  ?presentCallbackRegister@@YAXP6AXPEAX@Z@Z
+  ?presentCallbackUnregister@@YAXP6AXPEAX@Z@Z

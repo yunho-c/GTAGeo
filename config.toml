@@ -82,6 +82,15 @@ PanoramaTurnSettleMs = 250
 # Up to two captures can be outstanding. Each station waits for its perspective files and stitches.
 OverlapPanoramaReplay = true
 
+# Save camera poses and the frame's GPU projection for calibrated metric depth.
+ExportOpenCVCameras = false
+
+# Capture the 12 RGB-only headings through Script Hook V's DX11 Present callback.
+DirectPanoramaRgb = false
+
+# Export and verify each completed station while the next planned station is captured.
+OverlapMetricVerification = false
+
 # File type for which the script waits to be created
 # - DO NOT CHANGE -
 WaitForFileRGB     = '_rgb.jpg'

@@ -96,6 +96,8 @@ class CapturePipelineTest(unittest.TestCase):
             self.enterContext(patch.dict(CONFIG['Paths'], Logs=str(root), DataGroundViewPano=str(ground)))
             # This triangle has no GTA projection shader.
             self.enterContext(patch.dict(CONFIG['Generation'], ExportOpenCVCameras=False))
+            from process_rdc import CONFIG as replay_config
+            self.enterContext(patch.dict(replay_config['Generation'], ExportOpenCVCameras=False))
             observer = Observer(timeout=CAPTURE_EVENT_TIMEOUT_S)
             handler = EventHandler(True, True, True)
             stitching, release = Event(), Event()

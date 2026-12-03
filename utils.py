@@ -62,7 +62,7 @@ def normalize_paths(config: dict) -> dict:
     return config
 
 
-def load_config(file_path: Path) -> dict:
+def load_config(file_path: Path | None = None) -> dict:
     """
     Loads the config file and normalizes the paths. 
 
@@ -72,6 +72,10 @@ def load_config(file_path: Path) -> dict:
     Returns:
         config (dict): The loaded configuration.
     """
+
+    if file_path is None:
+        local = Path("config.local.toml")
+        file_path = local if local.is_file() else Path("config.toml")
 
     # Check if the file exists
     if not file_path.exists():

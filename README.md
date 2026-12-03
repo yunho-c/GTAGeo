@@ -262,6 +262,16 @@ The data generation has been tested on a Windows 10 system running `Grand Theft 
 2. Once the game is loaded, start the data generation by pressing the [key](#in-game-controls) corresponding to the desired data generation mode. If a `current location` mode was selected, the data will only be generated for the current location. If a `map-based locations` mode was selected, the data will be generated for all locations in the `render_targets.csv` file for which `rendered` is set to `false`. If a `random locations` mode is selected, the data will be generated for `NumberOfRandomLocations` random locations, as set in the `[Random]` section of `config.toml`.
 
 
+### Direct RGB and metric verification for planned panoramas
+
+`Generation.DirectPanoramaRgb = true` captures the 12 RGB-only headings from the DX11 back buffer. The six depth-bearing ground faces and the overhead view still use RenderDoc. This was tested with the HUD and overlays off on Adreno, where the RGB reference is the presented image. Enabling it requires the Visual Studio C++ v143 toolset and Windows SDK. Run `compile_script.py` after changing the setting to build and install `GTAGeoDirectRgb.asi` alongside the game executable.
+
+`Generation.OverlapMetricVerification = true` starts a separate verification process for a planned map capture. Enable `ExportOpenCVCameras`, `GenerateRGB`, `GenerateDepth`, and `GenerateStencil`. Place `plan.json` beside `render_targets.csv` in the data directory. Its `stations` array follows CSV row order and supplies each station's `id`, `road`, `xyz`, `planned_eye_z`, and `capture_prefix`.
+
+Each completed station produces a ground `_range_m.exr`, an overhead `_z_m.exr`, and a report under `qc/`. The worker records its progress in `metric-verification.log` under the configured log directory. The final `verification-summary.json` also checks the complete set of camera metadata. After an interruption, rerunning the verifier from the data directory resumes from completed station reports. Supply the run's TOML as `config.local.toml` or set `GTAGEO_VERIFICATION_CONFIG` to its absolute path.
+
+On O16W, the Steam capture pipeline took 115.6 seconds to capture and verify two 1024×1024 Whispymound stations using RenderDoc for every heading. Direct RGB took 83.9 seconds with verification after capture and 78.1 seconds with concurrent verification. Each timing used one pass with 250 ms panorama settling, bounded replay overlap and local NVMe staging, and excluded launcher startup. All 24 direct color buffers matched the same-frame lossless RenderDoc pixels exactly. The stitched JPEGs differed by 0.48 and 0.53 levels on average on the 0–255 scale.
+
 ## In-Game Controls
 
 | Key       | Function                                                                                          |

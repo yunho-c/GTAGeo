@@ -5,3 +5,6 @@ tqdm
 urllib3
 watchdog
 WMI
+numpy
+opencv-python>=4.8
+scipy

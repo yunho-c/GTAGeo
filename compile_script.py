@@ -71,6 +71,13 @@ def initialize_scripts() -> None:
         LOGGER.error(f'An error occurred during the compilation of the script. Error: {result.stdout}')
         raise RuntimeError(f'An error occurred during the compilation of the script. Error: {result.stdout}')
 
+    if CONFIG['Generation'].get('DirectPanoramaRgb', False):
+        scripts = Path(CONFIG['Paths']['Scripts'])
+        subprocess.run([find_vs_tool(Path(CONFIG['Paths']['VS']), 'Current/bin/MSBuild.exe'),
+                        scripts / 'direct_rgb/DirectRgb.vcxproj', '-p:Configuration=Release',
+                        '-p:Platform=x64'], check=True)
+        shutil.copy2(scripts / 'bin/x64/Release/GTAGeoDirectRgb.asi', Path(CONFIG['Paths']['GTAV']))
+
     # Create the directory for the scripts if it doesn't exist yet
     (Path(CONFIG['Paths']['GTAV']) / 'scripts').mkdir(parents=True, exist_ok=True)
 

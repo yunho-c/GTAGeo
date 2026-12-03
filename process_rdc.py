@@ -14,6 +14,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import json
+import numpy as np
 import logging
 import sys
 
@@ -66,10 +68,62 @@ def get_drawcalls(controller: renderdoc.ReplayController) -> None:
             gbuffer_drawcalls.append(action)
 
         # If an action is the 'NV TXAA resolve' drawcall, save it as RGB drawcall
-        if 'NV TXAA resolve' in action.GetName(controller.GetStructuredFile()):
+        if action.children and 'NV TXAA resolve' in action.GetName(controller.GetStructuredFile()):
             rgb_drawcall = action.children[-1]
 
+    if rgb_drawcall is None:
+        # On Adreno GTA presents the resolved scene without an NVIDIA TXAA marker.
+        # Story Mode capture disables the HUD and the RenderDoc overlay.
+        rgb_drawcall = next((action for action in reversed(controller.GetRootActions())
+                             if action.flags & renderdoc.ActionFlags.Present
+                             and action.copyDestination != renderdoc.ResourceId.Null()), None)
     return gbuffer_drawcalls, rgb_drawcall
+
+
+def depth_projection(matrix, min_depth, max_depth):
+    """Recover device_depth = offset + scale / camera_z from the row-vector D3D transform."""
+    m = np.asarray(matrix, dtype=float).reshape(4, 4)
+    z, w = m[:3, 2], m[:3, 3]
+    if not np.isfinite(m).all() or np.dot(w, w) < 1e-10 or not 0 <= min_depth < max_depth <= 1:
+        return None
+    coefficient = np.dot(z, w) / np.dot(w, w)
+    if not np.allclose(z, coefficient * w, rtol=1e-4, atol=1e-8):
+        return None
+    offset = min_depth + (max_depth - min_depth) * coefficient
+    scale = (max_depth - min_depth) * (m[3, 2] - coefficient * m[3, 3])
+    if scale <= 0 or offset > 1e-8:
+        return None
+    return {'device_depth_offset': float(offset), 'device_depth_scale': float(scale)}
+
+
+def get_depth_projection(controller, draws):
+    """Read GTA's actual scene projection from a draw writing the exported depth attachment."""
+    stage = renderdoc.ShaderStage.Vertex
+    for draw in (draws[len(draws) // 2], draws[-1], draws[0]):
+        if draw.depthOut != draws[-1].depthOut:
+            continue
+        controller.SetFrameEvent(draw.eventId, False)
+        pipe = controller.GetPipelineState()
+        ref = pipe.GetShaderReflection(stage)
+        if ref is None:
+            continue
+        for index, block in enumerate(ref.constantBlocks):
+            if block.name != 'rage_matrices':
+                continue
+            buffer = pipe.GetConstantBlock(stage, index, 0).descriptor
+            if buffer.resource == renderdoc.ResourceId.Null():
+                continue
+            values = controller.GetCBufferVariableContents(
+                pipe.GetGraphicsPipelineObject(), pipe.GetShader(stage), stage, ref.entryPoint,
+                index, buffer.resource, buffer.byteOffset, buffer.byteSize)
+            for value in values:
+                if value.name != 'gWorldViewProj' or (value.rows, value.columns) != (4, 4):
+                    continue
+                viewport = pipe.GetViewport(0)
+                projection = depth_projection(value.value.f32v[:16], viewport.minDepth, viewport.maxDepth)
+                if projection is not None:
+                    return dict(projection, source='rage_matrices.gWorldViewProj', event_id=draw.eventId)
+    raise RuntimeError('Could not read the GTA scene depth projection from the captured vertex shader.')
 
 
 def save_rgb_as_image(controller: renderdoc.ReplayController, rgb_drawcall: renderdoc.ActionDescription, file_path: Path) -> None:
@@ -92,7 +146,8 @@ def save_rgb_as_image(controller: renderdoc.ReplayController, rgb_drawcall: rend
     save_data = renderdoc.TextureSave()
 
     # Save the RGB image
-    save_data.resourceId = rgb_drawcall.outputs[0]
+    save_data.resourceId = (rgb_drawcall.copyDestination if rgb_drawcall.flags & renderdoc.ActionFlags.Present
+                            else rgb_drawcall.outputs[0])
     save_data.destType = renderdoc.FileType.JPG
     save_data.channelExtract = -1
     save_data.alpha = renderdoc.AlphaMapping.Discard
@@ -200,6 +255,10 @@ def rdc_to_data(capture_file_path: Path, save_rgb: bool, save_depth: bool, save_
     gbuffer_drawcalls, rgb_drawcall = get_drawcalls(controller)
 
     try:
+
+        if save_depth and CONFIG['Generation'].get('ExportOpenCVCameras', False):
+            projection = get_depth_projection(controller, gbuffer_drawcalls)
+            (file_path / f'{file_name}_projection.json').write_text(json.dumps(projection), encoding='utf-8')
 
         # Save the depth buffer, stencil buffer, and RGB image
         if save_rgb:

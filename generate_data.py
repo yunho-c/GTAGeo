@@ -131,6 +131,19 @@ class EventHandler(FileSystemEventHandler):
 
         # Ignore all files that are not RDC files
         frame = Path(event.dest_path)
+        if not event.is_directory and frame.suffix == '.rgbframe':
+            job = re.fullmatch(r'(.+)\.direct-[0-9a-f]{32}', frame.stem)
+            if job and frame.parent == Path(CONFIG['Paths']['DataGroundViewPano']):
+                try:
+                    from direct_rgb import encode_direct_rgb
+                    started = time.perf_counter()
+                    suffix = CONFIG['Generation']['WaitForFileRGB']
+                    encode_direct_rgb(frame, frame.with_name(frame.stem + suffix), CONFIG['Generation']['Resolution'])
+                    self.publish_replay(frame, job[1], False, False)
+                    LOGGER.info('Direct RGB %s encoded in %.3f s', job[1], time.perf_counter() - started)
+                except Exception as error:
+                    self.replay_failed(frame, error, True)
+            return
         if event.is_directory or frame.suffix.lower() != '.rdc':
             return
         job = REPLAY_NAME.fullmatch(frame.stem)
@@ -204,9 +217,9 @@ class EventHandler(FileSystemEventHandler):
     @staticmethod
     def acknowledge_replay(frame):
         # A distinct marker per attempt prevents stale images from acknowledging a retry.
-        temporary = frame.with_suffix('.rdc.ok.tmp')
+        temporary = Path(str(frame) + '.ok.tmp')
         temporary.write_bytes(b'')
-        temporary.replace(frame.with_suffix('.rdc.ok'))
+        temporary.replace(Path(str(frame) + '.ok'))
         try:
             frame.unlink()
         except OSError:
@@ -217,9 +230,9 @@ class EventHandler(FileSystemEventHandler):
         LOGGER.exception('Replay failed. Retained capture "%s".', frame)
         if publish_failure:
             try:
-                tmp = frame.with_suffix('.rdc.failed.tmp')
+                tmp = Path(str(frame) + '.failed.tmp')
                 tmp.write_text(str(error), encoding='utf-8')
-                tmp.replace(frame.with_suffix('.rdc.failed'))
+                tmp.replace(Path(str(frame) + '.failed'))
             except OSError:
                 LOGGER.exception('Could not publish the failure for "%s".', frame)
 
@@ -373,6 +386,7 @@ def main():
     process_gta = None
     file_observer = None
     capture_handler = None
+    verifier = None
 
     try:
 
@@ -403,6 +417,18 @@ def main():
         file_observer.schedule(capture_handler, path=Path(CONFIG['Paths']['Data']), recursive=True)
         file_observer.start()
 
+        if CONFIG['Generation'].get('OverlapMetricVerification', False):
+            data = Path(CONFIG['Paths']['Data'])
+            required = ('GenerateRGB', 'GenerateDepth', 'GenerateStencil', 'ExportOpenCVCameras')
+            missing = [key for key in required if not CONFIG['Generation'].get(key, False)]
+            if missing:
+                raise ValueError('Metric verification requires ' + ', '.join(missing))
+            if not (data / 'plan.json').is_file():
+                raise ValueError('Overlapped metric verification needs plan.json in the capture directory.')
+            with (Path(CONFIG['Paths']['Logs']) / 'metric-verification.log').open('a') as log:
+                verifier = subprocess.Popen([sys.executable, '-u', str(Path(__file__).with_name('verify_run.py')), '--watch'],
+                                            cwd=data, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+                                            env={**os.environ, 'GTAGEO_VERIFICATION_CONFIG': str(Path('config.toml').resolve())})
         LOGGER.info('RenderDoc is initialized and WatchDog is active. You may now start the data generation process.')
 
         while True:
@@ -427,6 +453,11 @@ def main():
         if capture_handler is not None:
             capture_handler.finish()
 
+        if verifier is not None:
+            verifier.stdin.close()
+            if verifier.wait() != 0:
+                LOGGER.error('Metric verification failed. See metric-verification.log in the capture logs.')
+
         if process_gta is not None:
             LOGGER.info('Terminating the GTA V process.')
             process_gta.terminate()
@@ -438,6 +469,10 @@ def main():
         LOGGER.info('Terminating the global hook.')
         renderdoc.StopGlobalHook()
         
+
+    if verifier is not None and verifier.returncode:
+        raise RuntimeError('Metric verification failed. See metric-verification.log.')
+
 
 if __name__ == '__main__':
     main()

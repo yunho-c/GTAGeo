@@ -102,7 +102,10 @@ namespace DataGeneration
         public float Overlap { get; set; }
         public int WaitAfterChange { get; set; }
         public int? PanoramaTurnSettleMs { get; set; }
+        public bool ExportOpenCVCameras { get; set; }
         public bool OverlapPanoramaReplay { get; set; }
+        public bool DirectPanoramaRgb { get; set; }
+        public bool OverlapMetricVerification { get; set; }
         public string WaitForFileRGB { get; set; } = "";
         public string WaitForFileDepth { get; set; } = "";
         public string WaitForFileStencil { get; set; } = "";
@@ -197,6 +200,31 @@ namespace DataGeneration
                 Matrix4ToString(GameData.GetExtrinsicMatrix(camera)),
                 F(GameData.GetCameraFOV(camera)));
             File.AppendAllText(this.filePath, line + "\n");
+        }
+
+        public static void SaveOpenCVCamera(string path, Camera camera)
+        {
+            int[] size = GameData.GetResolution();
+            float focal = (float)(size[1] / (2.0 * Math.Tan(camera.FieldOfView * Math.PI / 360.0)));
+            // The D3D viewport uses pixel edges. OpenCV uses integer pixel centres.
+            float cx = (size[0] - 1) / 2f, cy = (size[1] - 1) / 2f;
+            Vector3 right = camera.RightVector, down = -camera.UpVector;
+            Vector3 forward = camera.ForwardVector, center = camera.Position;
+            var calibration = new
+            {
+                resolution = size,
+                K = new[] { new[] { focal, 0f, cx }, new[] { 0f, focal, cy }, new[] { 0f, 0f, 1f } },
+                camera_to_world = new[] {
+                    new[] { right.X, down.X, forward.X, center.X },
+                    new[] { right.Y, down.Y, forward.Y, center.Y },
+                    new[] { right.Z, down.Z, forward.Z, center.Z },
+                    new[] { 0f, 0f, 0f, 1f }
+                },
+                depth_encoding = "hardware_depth",
+                near_clip = camera.NearClip,
+                far_clip = camera.FarClip
+            };
+            File.WriteAllText(path + "_camera.json", System.Text.Json.JsonSerializer.Serialize(calibration));
         }
 
         public void SortMetadata()
@@ -984,7 +1012,44 @@ namespace DataGeneration
             throw new TimeoutException($"Rendered camera did not settle at panorama rotation {targetRotation}.");
         }
 
-        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true, int? turnSettleMs = null, Queue<string> pending = null)
+        [System.Runtime.InteropServices.DllImport("GTAGeoDirectRgb.asi", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+        private static extern int RequestDirectRgb(string path, uint size);
+        [System.Runtime.InteropServices.DllImport("GTAGeoDirectRgb.asi")]
+        private static extern int DirectRgbStatus();
+        [System.Runtime.InteropServices.DllImport("GTAGeoDirectRgb.asi")]
+        private static extern void CancelDirectRgb();
+
+        private static void CaptureDirectRgb(string path, Camera camera, Queue<string> pending)
+        {
+            string frame = path + ".direct-" + Guid.NewGuid().ToString("N") + ".rgbframe";
+            string temporary = frame + ".tmp";
+            int[] size = GameData.GetResolution();
+            if (size[0] != size[1]) throw new InvalidOperationException("Direct panorama capture requires a square viewport.");
+            System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(RequestDirectRgb(temporary, (uint)size[0]));
+            try
+            {
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                int status;
+                while ((status = DirectRgbStatus()) == unchecked((int)0x8000000A)) // E_PENDING
+                {
+                    if (timer.ElapsedMilliseconds > 10000) throw new TimeoutException("No direct RGB frame arrived at Present.");
+                    Script.Wait(0);
+                }
+                System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(status);
+                if (GlobalConfig.Config.Generation.ExportOpenCVCameras) MetadataLogger.SaveOpenCVCamera(path, camera);
+                File.Move(temporary, frame);
+            }
+            finally
+            {
+                CancelDirectRgb();
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
+            var queue = pending ?? new Queue<string>();
+            queue.Enqueue(frame);
+            if (pending == null) WaitForReplay(queue);
+        }
+
+        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true, int? turnSettleMs = null, Queue<string> pending = null, bool directRgb = false)
         {
             // Create the directory for the data if it doesn't exist yet
             Directory.CreateDirectory(dataPath);
@@ -1007,6 +1072,12 @@ namespace DataGeneration
                 // Trigger the frame capture using RenderDoc
                 string path = Path.Combine(dataPath, fileName);
                 if (pending != null && pending.Count >= 2) WaitForReplay(pending);
+                if (directRgb)
+                {
+                    CaptureDirectRgb(path, camera, pending);
+                    metadataLogger.LogMetadata(Path.Combine(new DirectoryInfo(dataPath).Name, fileName), camera);
+                    return;
+                }
                 string token = Guid.NewGuid().ToString("N");
                 string pathTmp = path + "_tmp_" + token;
                 renderDoc.API.SetCaptureFilePathTemplate(pathTmp);
@@ -1017,6 +1088,7 @@ namespace DataGeneration
                 // Wait for the file to be saved, then rename it
                 string rdcFileTmp = WaitForCompleteCapture(renderDoc, lastSeen, pathTmp);
                 string rdcFile = pending == null ? path + ".rdc" : path + ".replay-" + token + ".rdc";
+                if (GlobalConfig.Config.Generation.ExportOpenCVCameras) MetadataLogger.SaveOpenCVCamera(path, camera);
                 string dataPathRelative = new DirectoryInfo(dataPath).Name;
                 if (pending != null)
                 {
@@ -1072,7 +1144,8 @@ namespace DataGeneration
                 Vector3 cameraRotation = new Vector3(rot.X, rot.Y, rot.Z);
                 bool waitForDepthStencil = i < 6;
                 int? turnSettleMs = i == 0 ? null : GlobalConfig.Config.Generation.PanoramaTurnSettleMs;
-                RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil, turnSettleMs, pending);
+                bool directRgb = !waitForDepthStencil && GlobalConfig.Config.Generation.DirectPanoramaRgb;
+                RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil, turnSettleMs, pending, directRgb);
             }
         }
 
@@ -1394,7 +1467,8 @@ namespace DataGeneration
                     if (location == LocationOption.MapBased && groundView != GroundViewOption.None)
                     {
                         renderTargets.Locations[i].Rendered = true;
-                        renderTargets.SaveCheckpoint(metadataLogger, false);
+                        renderTargets.SaveCheckpoint(metadataLogger, GlobalConfig.Config.Generation.OverlapMetricVerification
+                            && groundView == GroundViewOption.Panorama && aerialView == AerialViewOption.Corresponding);
                     }
 
                     // Get the index of the first location
