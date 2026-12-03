@@ -74,6 +74,10 @@ Overlap = 0.8
 # - DO NOT CHANGE -
 WaitAfterChange = 2000
 
+# Minimum real milliseconds at the requested rotation for subsequent ground panorama faces.
+# The first face and overhead captures use WaitAfterChange. Omit this option to use that wait for every face.
+PanoramaTurnSettleMs = 250
+
 # File type for which the script waits to be created
 # - DO NOT CHANGE -
 WaitForFileRGB     = '_rgb.jpg'
