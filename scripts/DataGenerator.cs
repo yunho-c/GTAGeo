@@ -64,6 +64,8 @@ namespace DataGeneration
         public void Validate()
         {
             this.Paths.ValidatePaths();
+            if (this.Generation.PanoramaTurnSettleMs < 0)
+                throw new ArgumentOutOfRangeException(nameof(ConfigGeneration.PanoramaTurnSettleMs));
             this.Random.ValidateRandomLists();
             this.Map.ValidateMapDimensions();
             this.Panorama.ValidatePanoramaHeadings();
@@ -99,6 +101,7 @@ namespace DataGeneration
         public float Padding { get; set; }
         public float Overlap { get; set; }
         public int WaitAfterChange { get; set; }
+        public int? PanoramaTurnSettleMs { get; set; }
         public string WaitForFileRGB { get; set; } = "";
         public string WaitForFileDepth { get; set; } = "";
         public string WaitForFileStencil { get; set; } = "";
@@ -937,7 +940,34 @@ namespace DataGeneration
             }
         }
 
-        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true)
+        private static void WaitForPanoramaTurn(Vector3 targetRotation, int minimumMs)
+        {
+            // GTA uses rotation order 2 (YXZ). Quaternions also handle wrapped angles and vertical faces.
+            Quaternion target = Quaternion.Euler(targetRotation, EulerRotationOrder.YXZ);
+            double minimumDot = Math.Cos(0.25 * Math.PI / 360.0);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            long firstMatchMs = 0;
+            int matchingFrames = 0;
+            while (timer.ElapsedMilliseconds < (long)minimumMs + 5000)
+            {
+                Script.Wait(0);
+                Vector3 rotation = Function.Call<Vector3>(Hash.GET_FINAL_RENDERED_CAM_ROT, 2);
+                Quaternion rendered = Quaternion.Euler(rotation, EulerRotationOrder.YXZ);
+                bool matchesTarget = Math.Abs(Quaternion.Dot(target, rendered)) >= minimumDot;
+                if (!matchesTarget)
+                {
+                    matchingFrames = 0;
+                    continue;
+                }
+
+                if (matchingFrames == 0) firstMatchMs = timer.ElapsedMilliseconds;
+                matchingFrames++;
+                if (matchingFrames >= 3 && timer.ElapsedMilliseconds - firstMatchMs >= minimumMs) return;
+            }
+            throw new TimeoutException($"Rendered camera did not settle at panorama rotation {targetRotation}.");
+        }
+
+        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true, int? turnSettleMs = null)
         {
             // Create the directory for the data if it doesn't exist yet
             Directory.CreateDirectory(dataPath);
@@ -950,11 +980,13 @@ namespace DataGeneration
             // Create a new camera
             Camera camera = GameData.CreateCamera(cameraPosition.Value, cameraRotation.Value, fov.Value);
 
-            // Wait for the meshes to load completely before capturing
-            Script.Wait(GlobalConfig.Config.Generation.WaitAfterChange);
-
             try
             {
+                if (turnSettleMs.HasValue)
+                    WaitForPanoramaTurn(cameraRotation.Value, turnSettleMs.Value);
+                else
+                    Script.Wait(GlobalConfig.Config.Generation.WaitAfterChange);
+
                 // Trigger the frame capture using RenderDoc
                 string path = Path.Combine(dataPath, fileName);
                 string pathTmp = path + "_tmp_" + Guid.NewGuid().ToString("N");
@@ -1013,7 +1045,8 @@ namespace DataGeneration
                 Rotation rot = GlobalConfig.Config.PanoramaRotations[i];
                 Vector3 cameraRotation = new Vector3(rot.X, rot.Y, rot.Z);
                 bool waitForDepthStencil = i < 6;
-                RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil);
+                int? turnSettleMs = i == 0 ? null : GlobalConfig.Config.Generation.PanoramaTurnSettleMs;
+                RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil, turnSettleMs);
             }
         }
 
