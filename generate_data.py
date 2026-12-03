@@ -29,6 +29,7 @@ from pathlib import Path
 from watchdog.observers import Observer
 from watchdog.events import FileCreatedEvent, FileMovedEvent, FileSystemEventHandler
 
+from panorama_cache import load_panorama_face
 from process_rdc import rdc_to_data
 from utils import check_path_exists, configure_logging, load_config, shorten_path, sort_metadata
 
@@ -90,7 +91,7 @@ def process_cubemaps(file_path: Path, number_of_cubemaps: int) -> Path | None:
     # Load all cubemaps
     cubemaps = []
     for cubemap_file_path in cubemap_file_paths:
-        cubemaps.append(ppt.load_image(str(cubemap_file_path)))
+        cubemaps.append(load_panorama_face(cubemap_file_path))
 
     # Stitch the panorama and save it
     pano_size = (2 * cubemaps[0].shape[0], 4 * cubemaps[0].shape[1])

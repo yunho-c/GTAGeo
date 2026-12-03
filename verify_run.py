@@ -57,7 +57,7 @@ def final_images(prefix, config):
 def recover_panorama(config, prefix):
     """Rebuild a missing or undecodable stitch from its completed perspective views."""
     import panorama_projection_toolkit as ppt
-    from panorama_cache import stitch
+    from panorama_cache import load_panorama_face, stitch
     ground = Path(config["Paths"]["DataGroundViewPano"])
     headings = config["Panorama"]["PanoramaHeadings"]
     changed = False
@@ -70,7 +70,7 @@ def recover_panorama(config, prefix):
         size = config["Generation"]["Resolution"]
         if image is not None and image.shape[:2] == (2 * size, 4 * size):
             continue
-        faces = [ppt.load_image(str(ground/(prefix+h+suffix))) for h in wanted]
+        faces = [load_panorama_face(ground/(prefix+h+suffix)) for h in wanted]
         tmp = path.with_name(path.stem+".repair"+path.suffix)
         ppt.save_image(str(tmp), stitch(faces))
         tmp.replace(path)

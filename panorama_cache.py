@@ -5,9 +5,18 @@ from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
+import panorama_projection_toolkit as ppt
 from scipy.ndimage import distance_transform_edt
 from panorama_projection_toolkit.utils import (angles_to_R, get_orientations, restore_dtype,
                                               rotate_vectors, sample, vectors_from_grid)
+
+
+def load_panorama_face(path):
+    face = ppt.load_image(str(path))
+    # RenderDoc repeats the extracted depth in RGB. Stitch its scalar samples directly.
+    if path.name.endswith('_depth.exr') and face.ndim == 3:
+        return np.ascontiguousarray(face[..., 0])
+    return face
 
 
 def build(directory, size, count):

@@ -89,6 +89,8 @@ The data generation has been tested on a Windows 10 system running `Grand Theft 
 
 *The 6 cubemaps and the stitched panorama generated during ground-view panorama data generation, for the depth map (left) and the stencil map (right).*
 
+The stitched ground panorama `*_depth.exr` stores one float32 hardware-depth sample per pixel. Older panoramas repeat that sample in three channels. The metric ground panorama `*_range_m.exr` stores the distance from the camera in meters.
+
 <p align="center">
   <img src="images/drone-view.png" alt="Drone views" width="100%">
 </p>

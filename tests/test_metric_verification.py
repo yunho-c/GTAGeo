@@ -8,6 +8,33 @@ import verify_run
 
 
 class CheckpointVerificationTest(unittest.TestCase):
+    def test_recover_scalar_depth_and_keep_legacy_panorama(self):
+        import cv2
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            headings = ['_N', '_S', '_E', '_W', '_U', '_D']
+            cfg = {'Paths': {'DataGroundViewPano': root}, 'Generation': {'Resolution': 16},
+                   'Panorama': {'PanoramaHeadings': headings}}
+            depth_path = root/'station_depth.exr'
+            for suffix in ('_rgb.jpg', '_stencil.png'):
+                self.assertTrue(cv2.imwrite(str(root/('station'+suffix)), np.zeros((32, 64, 3), np.uint8)))
+            for i, heading in enumerate(headings):
+                face = np.full((16, 16), (i+1)/8, np.float32)
+                if i % 2:
+                    face = np.repeat(face[..., None], 3, axis=2)
+                self.assertTrue(cv2.imwrite(str(root/('station'+heading+'_depth.exr')), face))
+            self.assertTrue(verify_run.recover_panorama(cfg, 'station'))
+            scalar = cv2.imread(str(depth_path), cv2.IMREAD_UNCHANGED)
+            self.assertEqual(scalar.shape, (32, 64))
+            self.assertEqual(scalar.dtype, np.float32)
+            np.testing.assert_array_equal(np.unique(scalar), np.arange(1, 7) / 8)
+            self.assertTrue(cv2.imwrite(str(depth_path), np.repeat(scalar[..., None], 3, axis=2)))
+            legacy = depth_path.read_bytes()
+            self.assertFalse(verify_run.recover_panorama(cfg, 'station'))
+            self.assertEqual(depth_path.read_bytes(), legacy)
+
     def test_partial_checkpoint_resume_and_metadata_signoff(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

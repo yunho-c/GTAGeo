@@ -162,6 +162,9 @@ class CapturePipelineTest(unittest.TestCase):
                     if suffix == '_rgb.jpg':
                         np.testing.assert_allclose(pixels.astype(int) - [51, 102, 204], 0, atol=3)
                     elif suffix == '_depth.exr':
+                        if directory == ground:
+                            self.assertEqual(pixels.ndim, 2)
+                            self.assertEqual(pixels.dtype, np.float32)
                         np.testing.assert_allclose(pixels, .375, atol=1e-6)
                     else:
                         np.testing.assert_array_equal(pixels, 7)
