@@ -74,6 +74,10 @@ Overlap = 0.8
 # - DO NOT CHANGE -
 WaitAfterChange = 2000
 
+# Let the game capture the next panorama view while one worker replays the previous capture.
+# Up to two captures can be outstanding. Each station waits for its perspective files and stitches.
+OverlapPanoramaReplay = true
+
 # File type for which the script waits to be created
 # - DO NOT CHANGE -
 WaitForFileRGB     = '_rgb.jpg'

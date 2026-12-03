@@ -14,13 +14,17 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import json
 import logging
+import os
+import re
 import panorama_projection_toolkit as ppt
 import subprocess
 import sys
 import time
 import wmi
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from watchdog.observers import Observer
 from watchdog.events import FileCreatedEvent, FileMovedEvent, FileSystemEventHandler
@@ -37,6 +41,7 @@ LOGGER = logging.getLogger('generate_data')
 
 # The Windows emitter batches renames for up to this interval.
 CAPTURE_EVENT_TIMEOUT_S = 0.05
+REPLAY_NAME = re.compile(r'(.+)\.replay-[0-9a-f]{32}')
 
 # Import RenderDoc
 check_path_exists(Path(CONFIG['Paths']['RenderDoc']), 'Check the RenderDoc installation.')
@@ -66,13 +71,16 @@ def process_cubemaps(file_path: Path, number_of_cubemaps: int) -> Path | None:
     orientations = CONFIG['Panorama']['PanoramaHeadings'][:number_of_cubemaps]
 
     # Check if the last created file completes the set of cubemaps
-    if not orientations[-1] in file_path:
+    file_path = Path(file_path)
+    base, sep, modality = file_path.stem.rpartition('_')
+    if not sep or not base.endswith(orientations[-1]):
         return None
+    prefix = base.removesuffix(orientations[-1])
 
     # Check if all other cubemaps have been created successfully and save the file paths
     cubemap_file_paths = []
     for orientation in orientations:
-        cubemap_file_path = Path(str(file_path).replace(orientations[-1], orientation))
+        cubemap_file_path = file_path.with_name(f'{prefix}{orientation}_{modality}{file_path.suffix}')
         if cubemap_file_path.exists():
             cubemap_file_paths.append(cubemap_file_path)
         else:
@@ -86,7 +94,7 @@ def process_cubemaps(file_path: Path, number_of_cubemaps: int) -> Path | None:
 
     # Stitch the panorama and save it
     pano_size = (2 * cubemaps[0].shape[0], 4 * cubemaps[0].shape[1])
-    pano_file_path = Path(str(cubemap_file_paths[-1]).replace(orientations[-1], ''))
+    pano_file_path = file_path.with_name(f'{prefix}_{modality}{file_path.suffix}')
     LOGGER.info(f'Stitching the panorama file "{pano_file_path}".')
     pano = ppt.cubemaps_to_pano(cubemaps, pano_size)
     ppt.save_image(str(pano_file_path), pano)
@@ -101,6 +109,10 @@ class EventHandler(FileSystemEventHandler):
         self.save_rgb = save_rgb
         self.save_depth = save_depth
         self.save_stencil = save_stencil
+        self.stitch_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='panorama')
+
+    def finish(self):
+        self.stitch_worker.shutdown(wait=True)
 
 
     def on_moved(self, event: FileMovedEvent) -> None:
@@ -118,13 +130,16 @@ class EventHandler(FileSystemEventHandler):
         LOGGER.debug('Event (file moved): "{0}" -> "{1}"'.format(shorten_path(event.src_path), shorten_path(event.dest_path)))
 
         # Ignore all files that are not RDC files
-        if not event.dest_path.lower().endswith(('.rdc')):
+        frame = Path(event.dest_path)
+        if event.is_directory or frame.suffix.lower() != '.rdc':
             return
+        job = REPLAY_NAME.fullmatch(frame.stem)
+        view = job[1] if job else frame.stem
 
         # The 12 extended panorama orientations (beyond N, S, E, W, U, D) only carry a RGB image, so depth and
         # stencil are not extracted for them
         extended_headings = tuple(CONFIG['Panorama']['PanoramaHeadings'][6:])
-        is_extended_orientation = Path(event.dest_path).stem.endswith(extended_headings)
+        is_extended_orientation = view.endswith(extended_headings)
         save_depth = self.save_depth and not is_extended_orientation
         save_stencil = self.save_stencil and not is_extended_orientation
 
@@ -137,17 +152,76 @@ class EventHandler(FileSystemEventHandler):
 
         LOGGER.info(f'Extracting the following data from the capture file "{shorten_path(event.dest_path)}": {extracted_data}')
 
-        # Extract the RGB image, depth map, and stencil map from the RDC file
-        rdc_to_data(
-            event.dest_path,
-            save_rgb=self.save_rgb,
-            save_depth=save_depth,
-            save_stencil=save_stencil
-        )
+        started = time.perf_counter()
+        try:
+            size = frame.stat().st_size
+            rdc_to_data(str(frame), save_rgb=self.save_rgb, save_depth=save_depth, save_stencil=save_stencil)
+            row = dict(view=view, bytes=size, seconds=time.perf_counter()-started, finished_unix=time.time())
+            timing = Path(CONFIG['Paths']['Logs']) / f'extraction-{os.getpid()}.jsonl'
+            try:
+                with timing.open('a', encoding='utf-8') as log:
+                    log.write(json.dumps(row) + '\n')
+            except OSError as error:
+                LOGGER.warning('Could not write replay timing to "%s": %s', timing, error)
+            if job:
+                self.publish_replay(frame, view, save_depth, save_stencil)
+            else:
+                frame.unlink()
+        except Exception as error:
+            self.replay_failed(frame, error, bool(job))
 
-        # Delete the RDC file now that the required data has been extracted
-        LOGGER.debug(f'Deleting the capture file "{shorten_path(event.dest_path)}".')
-        Path(event.dest_path).unlink()
+    def publish_replay(self, frame, view, save_depth, save_stencil):
+        # RenderDoc wrote attempt-specific files. Publish only after the controller has closed.
+        gen = CONFIG['Generation']
+        outputs = [(gen['WaitForFileRGB'], 18)] if self.save_rgb else []
+        if save_depth:
+            outputs.append((gen['WaitForFileDepth'], 6))
+            if gen.get('ExportOpenCVCameras', False):
+                outputs.append(('_projection.json', 0))
+        if save_stencil:
+            outputs.append((gen['WaitForFileStencil'], 6))
+        stitches = []
+        for suffix, count in outputs:
+            dest = frame.with_name(view + suffix)
+            frame.with_name(frame.stem + suffix).replace(dest)
+            if (count and frame.parent == Path(CONFIG['Paths']['DataGroundViewPano'])
+                    and view.endswith(CONFIG['Panorama']['PanoramaHeadings'][count-1])):
+                stitches.append((dest, count))
+        if stitches:
+            self.stitch_worker.submit(self.finish_stitched_replay, frame, stitches)
+        else:
+            self.acknowledge_replay(frame)
+
+    def finish_stitched_replay(self, frame, stitches):
+        try:
+            for path, count in stitches:
+                if process_cubemaps(path, count) is None:
+                    raise RuntimeError(f'Missing panorama faces for {path}')
+            self.acknowledge_replay(frame)
+        except Exception as error:
+            self.replay_failed(frame, error, True)
+
+    @staticmethod
+    def acknowledge_replay(frame):
+        # A distinct marker per attempt prevents stale images from acknowledging a retry.
+        temporary = frame.with_suffix('.rdc.ok.tmp')
+        temporary.write_bytes(b'')
+        temporary.replace(frame.with_suffix('.rdc.ok'))
+        try:
+            frame.unlink()
+        except OSError:
+            LOGGER.exception('Replay complete. Could not remove "%s".', frame)
+
+    @staticmethod
+    def replay_failed(frame, error, publish_failure):
+        LOGGER.exception('Replay failed. Retained capture "%s".', frame)
+        if publish_failure:
+            try:
+                tmp = frame.with_suffix('.rdc.failed.tmp')
+                tmp.write_text(str(error), encoding='utf-8')
+                tmp.replace(frame.with_suffix('.rdc.failed'))
+            except OSError:
+                LOGGER.exception('Could not publish the failure for "%s".', frame)
 
 
     def on_created(self, event: FileCreatedEvent) -> None:
@@ -176,8 +250,18 @@ class EventHandler(FileSystemEventHandler):
         if event.src_path.lower().endswith(('_stencil.png', '_depth.exr')):
             number_of_cubemaps = 6
 
-        # If all cubemaps have been extracted from the RDC files, stitch the panorama
-        pano_file_path = process_cubemaps(event.src_path, number_of_cubemaps)
+        # Keep extraction available while large panoramas stitch on their own worker.
+        path = Path(event.src_path)
+        last_heading = CONFIG['Panorama']['PanoramaHeadings'][number_of_cubemaps - 1]
+        if path.stem.rpartition('_')[0].endswith(last_heading):
+            self.stitch_worker.submit(self.stitch, path, number_of_cubemaps)
+
+    @staticmethod
+    def stitch(path, number_of_cubemaps):
+        try:
+            process_cubemaps(path, number_of_cubemaps)
+        except Exception:
+            LOGGER.exception('Could not stitch panorama from "%s". Retained the perspective files.', path)
 
 
 def initialize_renderdoc() -> None:
@@ -288,6 +372,7 @@ def main():
     process_wbg = None
     process_gta = None
     file_observer = None
+    capture_handler = None
 
     try:
 
@@ -312,15 +397,10 @@ def main():
         # Start the WatchDog
         LOGGER.info('Starting the watchdog for Renderdoc capture files.')
         file_observer = Observer(timeout=CAPTURE_EVENT_TIMEOUT_S)
-        file_observer.schedule(
-            EventHandler(
-                CONFIG['Generation']['GenerateRGB'],
-                CONFIG['Generation']['GenerateDepth'],
-                CONFIG['Generation']['GenerateStencil']
-            ),
-            path=Path(CONFIG['Paths']['Data']),
-            recursive=True
-        )
+        capture_handler = EventHandler(CONFIG['Generation']['GenerateRGB'],
+                                       CONFIG['Generation']['GenerateDepth'],
+                                       CONFIG['Generation']['GenerateStencil'])
+        file_observer.schedule(capture_handler, path=Path(CONFIG['Paths']['Data']), recursive=True)
         file_observer.start()
 
         LOGGER.info('RenderDoc is initialized and WatchDog is active. You may now start the data generation process.')
@@ -344,6 +424,8 @@ def main():
             LOGGER.info('Terminating the watchdog for Renderdoc capture files.')
             file_observer.stop()
             file_observer.join()
+        if capture_handler is not None:
+            capture_handler.finish()
 
         if process_gta is not None:
             LOGGER.info('Terminating the GTA V process.')

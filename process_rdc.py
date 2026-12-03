@@ -97,7 +97,7 @@ def save_rgb_as_image(controller: renderdoc.ReplayController, rgb_drawcall: rend
     save_data.channelExtract = -1
     save_data.alpha = renderdoc.AlphaMapping.Discard
     save_data.jpegQuality = 100
-    controller.SaveTexture(save_data, str(file_path))
+    save_texture(controller, save_data, file_path)
 
 
 def save_depth_as_image(controller: renderdoc.ReplayController, last_gbuffer_drawcall: renderdoc.ActionDescription, file_path: Path) -> None:
@@ -123,7 +123,7 @@ def save_depth_as_image(controller: renderdoc.ReplayController, last_gbuffer_dra
     save_data.resourceId = last_gbuffer_drawcall.depthOut
     save_data.destType = renderdoc.FileType.EXR
     save_data.channelExtract = 0
-    controller.SaveTexture(save_data, str(file_path))
+    save_texture(controller, save_data, file_path)
 
 
 def save_stencil_as_image(controller: renderdoc.ReplayController, last_gbuffer_drawcall: renderdoc.ActionDescription, file_path: Path) -> None:
@@ -149,7 +149,13 @@ def save_stencil_as_image(controller: renderdoc.ReplayController, last_gbuffer_d
     save_data.resourceId = last_gbuffer_drawcall.depthOut
     save_data.destType = renderdoc.FileType.PNG
     save_data.channelExtract = 1
-    controller.SaveTexture(save_data, str(file_path))
+    save_texture(controller, save_data, file_path)
+
+
+def save_texture(controller, texture, path: Path) -> None:
+    result = controller.SaveTexture(texture, str(path))
+    if not result.OK():
+        raise RuntimeError(f'Failed to write {path}: {result.Message()}')
 
 
 def rdc_to_data(capture_file_path: Path, save_rgb: bool, save_depth: bool, save_stencil: bool) -> None:

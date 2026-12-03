@@ -99,6 +99,7 @@ namespace DataGeneration
         public float Padding { get; set; }
         public float Overlap { get; set; }
         public int WaitAfterChange { get; set; }
+        public bool OverlapPanoramaReplay { get; set; }
         public string WaitForFileRGB { get; set; } = "";
         public string WaitForFileDepth { get; set; } = "";
         public string WaitForFileStencil { get; set; } = "";
@@ -926,6 +927,22 @@ namespace DataGeneration
             throw new TimeoutException($"Timed out waiting for RenderDoc to finish '{file ?? (prefix + "*.rdc")}'.");
         }
 
+        private static void WaitForReplay(Queue<string> pending)
+        {
+            string capture = pending.Peek();
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (!File.Exists(capture + ".ok"))
+            {
+                if (File.Exists(capture + ".failed"))
+                    throw new IOException($"Replay failed for '{capture}': {File.ReadAllText(capture + ".failed")}");
+                if (timer.ElapsedMilliseconds >= 600000)
+                    throw new TimeoutException($"Timed out waiting for replay of '{capture}'.");
+                Script.Wait(25);
+            }
+            File.Delete(capture + ".ok");
+            pending.Dequeue();
+        }
+
         private static void WaitForFile(string filePath, int intervalMs = 200, int timeoutMs = 30000)
         {
             DateTime start = DateTime.Now;
@@ -937,7 +954,7 @@ namespace DataGeneration
             }
         }
 
-        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true)
+        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true, Queue<string> pending = null)
         {
             // Create the directory for the data if it doesn't exist yet
             Directory.CreateDirectory(dataPath);
@@ -957,7 +974,9 @@ namespace DataGeneration
             {
                 // Trigger the frame capture using RenderDoc
                 string path = Path.Combine(dataPath, fileName);
-                string pathTmp = path + "_tmp_" + Guid.NewGuid().ToString("N");
+                if (pending != null && pending.Count >= 2) WaitForReplay(pending);
+                string token = Guid.NewGuid().ToString("N");
+                string pathTmp = path + "_tmp_" + token;
                 renderDoc.API.SetCaptureFilePathTemplate(pathTmp);
                 uint count = renderDoc.API.GetNumCaptures();
                 string lastSeen = count == 0 ? null : renderDoc.GetCapturePath(count - 1);
@@ -965,7 +984,15 @@ namespace DataGeneration
 
                 // Wait for the file to be saved, then rename it
                 string rdcFileTmp = WaitForCompleteCapture(renderDoc, lastSeen, pathTmp);
-                string rdcFile = path + ".rdc";
+                string rdcFile = pending == null ? path + ".rdc" : path + ".replay-" + token + ".rdc";
+                string dataPathRelative = new DirectoryInfo(dataPath).Name;
+                if (pending != null)
+                {
+                    metadataLogger.LogMetadata(Path.Combine(dataPathRelative, fileName), camera);
+                    File.Move(rdcFileTmp, rdcFile);
+                    pending.Enqueue(rdcFile);
+                    return;
+                }
                 File.Move(rdcFileTmp, rdcFile);
 
                 // Wait for the capturing and post-processing
@@ -986,7 +1013,6 @@ namespace DataGeneration
                 }
 
                 // Log the metadata
-                string dataPathRelative = new DirectoryInfo(dataPath).Name;
                 metadataLogger.LogMetadata(Path.Combine(dataPathRelative, fileName), camera);
             }
             finally
@@ -996,7 +1022,7 @@ namespace DataGeneration
             }
         }
 
-        private static void RenderPanoramaViews(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPositionOrNull)
+        private static void RenderPanoramaViews(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPositionOrNull, Queue<string> pending)
         {
             // Get the current camera position if not given as parameter
             if (cameraPositionOrNull == null) cameraPositionOrNull = GameData.GetCameraPosition(null);
@@ -1013,7 +1039,7 @@ namespace DataGeneration
                 Rotation rot = GlobalConfig.Config.PanoramaRotations[i];
                 Vector3 cameraRotation = new Vector3(rot.X, rot.Y, rot.Z);
                 bool waitForDepthStencil = i < 6;
-                RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil);
+                RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil, pending: pending);
             }
         }
 
@@ -1250,6 +1276,8 @@ namespace DataGeneration
                 // Iterate over all locations that have not been rendered yet
                 while (i >= 0)
                 {
+                    var pending = groundView == GroundViewOption.Panorama && GlobalConfig.Config.Generation.OverlapPanoramaReplay
+                        ? new Queue<string>() : null;
                     // Set the file name
                     string fileName = DateTime.Now.ToString("yyyyMMdd-HHmmss");
                     if (location == LocationOption.MapBased) fileName = string.Format("{0}_{1:D7}", renderTargets.Locations[i].Setting.ToFileString(), i);
@@ -1273,7 +1301,7 @@ namespace DataGeneration
                         {
                             // Render all views
                             if (groundView == GroundViewOption.Panorama)
-                                RenderPanoramaViews(renderDoc, metadataLogger, dataPathGroundView, fileName, null);
+                                RenderPanoramaViews(renderDoc, metadataLogger, dataPathGroundView, fileName, null, pending);
                             else if (groundView == GroundViewOption.Drone)
                                 RenderDroneViews(renderDoc, metadataLogger, dataPathGroundView, fileName, null);
                             else if (groundView == GroundViewOption.SingleView && location == LocationOption.MapBased)
@@ -1314,7 +1342,7 @@ namespace DataGeneration
                         try
                         {
                             // Render the aerial-view
-                            RenderSingleView(renderDoc, metadataLogger, GlobalConfig.Config.Paths.DataAerialView, fileName, cameraPosition, cameraRotation, GlobalConfig.Config.Camera.AerialFOV);
+                            RenderSingleView(renderDoc, metadataLogger, GlobalConfig.Config.Paths.DataAerialView, fileName, cameraPosition, cameraRotation, GlobalConfig.Config.Camera.AerialFOV, pending: pending);
                         }
                         finally
                         {
@@ -1326,6 +1354,8 @@ namespace DataGeneration
                             GameData.TeleportPlayer(groundPosition, null, gameState);
                         }
                     }
+
+                    while (pending != null && pending.Count > 0) WaitForReplay(pending);
 
                     // Mark the location as rendered, save the locations to the file, and sort the metadata
                     if (location == LocationOption.MapBased && groundView != GroundViewOption.None)
