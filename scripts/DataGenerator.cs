@@ -877,55 +877,53 @@ namespace DataGeneration
         public enum GroundViewOption { SingleView, Panorama, Drone, None }
         public enum AerialViewOption { Corresponding, Overlapping, None }
 
-        private static string WaitForCompleteCapture(string directory, string baseName, int stableChecks = 5, int intervalMs = 200, int timeoutMs = 30000)
+        private static string WaitForCompleteCapture(RenderDoc renderDoc, string lastSeen, string template, int timeoutMs = 30000)
         {
-            DateTime start = DateTime.Now;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            string prefix = Path.GetFullPath(template) + "_frame";
             string file = null;
-
-            // Wait until file appears
-            while (file == null)
+            while (timer.ElapsedMilliseconds < timeoutMs)
             {
-                // Check for timeout
-                if ((DateTime.Now - start).TotalMilliseconds > timeoutMs) throw new TimeoutException($"Timed out waiting for capture file matching '{baseName}_frame*.rdc' in '{directory}'.");
-
-                // Check if the file has been created
-                if (Directory.Exists(directory))
+                if (file == null)
                 {
-                    string[] matches = Directory.GetFiles(directory, $"{baseName}_frame*.rdc");
-                    if (matches.Length == 1)
+                    uint count = renderDoc.API.GetNumCaptures();
+                    string newest = null;
+                    // A target-control client can prune renamed captures and shift indices.
+                    // Walk new entries back to the previously seen path instead of storing an index.
+                    for (uint index = count; index > 0; index--)
                     {
-                        file = matches[0];
+                        string path = renderDoc.GetCapturePath(index - 1);
+                        if (index == count) newest = path;
+                        if (path == null)
+                        {
+                            newest = null; // List changed while we were reading. Retry from its new end.
+                            break;
+                        }
+                        if (path == lastSeen) break;
+                        if (Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(Path.GetExtension(path), ".rdc", StringComparison.OrdinalIgnoreCase))
+                        {
+                            file = path;
+                            break;
+                        }
                     }
-                    else if (matches.Length > 1)
-                    {
-                        throw new InvalidOperationException($"Found {matches.Length} files matching '{baseName}_frame*.rdc' in '{directory}', expected exactly 1. Check for stale .rdc files from a previous run.");
-                    }
+                    lastSeen = newest;
                 }
-
-                if (file == null) Script.Wait(intervalMs);
-            }
-
-            long previousSize = -1;
-            int stableCount = 0;
-
-            // Wait until size stabilizes
-            while (stableCount < stableChecks)
-            {
-                // Check for timeout
-                if ((DateTime.Now - start).TotalMilliseconds > timeoutMs) throw new TimeoutException();
-
-                // Check if the size has changed
-                long size = new FileInfo(file).Length;
-                if (size == previousSize) stableCount++;
-                else
+                if (file != null)
                 {
-                    stableCount = 0;
-                    previousSize = size;
+                    // RenderDoc publishes the path just before closing its writer.
+                    try
+                    {
+                        using (var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
+                        {
+                            if (stream.Length > 0) return file;
+                        }
+                    }
+                    catch (IOException) { }
                 }
-                Script.Wait(intervalMs);
+                Script.Wait(25);
             }
-
-            return file;
+            throw new TimeoutException($"Timed out waiting for RenderDoc to finish '{file ?? (prefix + "*.rdc")}'.");
         }
 
         private static void WaitForFile(string filePath, int intervalMs = 200, int timeoutMs = 30000)
@@ -959,14 +957,14 @@ namespace DataGeneration
             {
                 // Trigger the frame capture using RenderDoc
                 string path = Path.Combine(dataPath, fileName);
-                string pathTmp = path + "_tmp";
+                string pathTmp = path + "_tmp_" + Guid.NewGuid().ToString("N");
                 renderDoc.API.SetCaptureFilePathTemplate(pathTmp);
+                uint count = renderDoc.API.GetNumCaptures();
+                string lastSeen = count == 0 ? null : renderDoc.GetCapturePath(count - 1);
                 renderDoc.API.TriggerCapture();
 
                 // Wait for the file to be saved, then rename it
-                string directory = Path.GetDirectoryName(pathTmp);
-                string baseName = Path.GetFileName(pathTmp);
-                string rdcFileTmp = WaitForCompleteCapture(directory, baseName);
+                string rdcFileTmp = WaitForCompleteCapture(renderDoc, lastSeen, pathTmp);
                 string rdcFile = path + ".rdc";
                 File.Move(rdcFileTmp, rdcFile);
 

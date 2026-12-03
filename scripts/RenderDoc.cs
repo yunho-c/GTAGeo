@@ -25,6 +25,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace DataGeneration
 {
@@ -145,6 +146,10 @@ namespace DataGeneration
         private readonly string RENDERDOC_PATH = "renderdoc.dll";
         public readonly RENDERDOC_API_1_7_0 API;
 
+        // GetCapture takes an output pointer without a capacity. A Windows path has
+        // at most 32,767 UTF-16 code units, each requiring at most three UTF-8 bytes.
+        private readonly byte[] capturePathBuffer = new byte[32768 * 3];
+
         public unsafe RenderDoc(string file_path)
         {
             Library renderdoc_library = Library.LoadOSLibrary(RENDERDOC_PATH);
@@ -156,6 +161,17 @@ namespace DataGeneration
             }
             this.API = Marshal.PtrToStructure<RENDERDOC_API_1_7_0>((IntPtr)api_pointer);
             this.SetFilePath(file_path);
+        }
+
+        public string GetCapturePath(uint index)
+        {
+            uint length = 0;
+            fixed (byte* filename = capturePathBuffer)
+            {
+                if (API.GetCapture(index, filename, &length, null) == 0 || length < 2)
+                    return null;
+            }
+            return Encoding.UTF8.GetString(capturePathBuffer, 0, checked((int)length) - 1);
         }
 
         public unsafe void SetFilePath(string file_path)

@@ -35,6 +35,9 @@ CONFIG = load_config(Path('config.toml'))
 # Get the logger
 LOGGER = logging.getLogger('generate_data')
 
+# The Windows emitter batches renames for up to this interval.
+CAPTURE_EVENT_TIMEOUT_S = 0.05
+
 # Import RenderDoc
 check_path_exists(Path(CONFIG['Paths']['RenderDoc']), 'Check the RenderDoc installation.')
 sys.path.append(str(Path(CONFIG['Paths']['RenderDoc'])))
@@ -308,7 +311,7 @@ def main():
 
         # Start the WatchDog
         LOGGER.info('Starting the watchdog for Renderdoc capture files.')
-        file_observer = Observer()
+        file_observer = Observer(timeout=CAPTURE_EVENT_TIMEOUT_S)
         file_observer.schedule(
             EventHandler(
                 CONFIG['Generation']['GenerateRGB'],
