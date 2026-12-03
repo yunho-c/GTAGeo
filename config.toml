@@ -79,7 +79,7 @@ WaitAfterChange = 2000
 PanoramaTurnSettleMs = 250
 
 # Let the game capture the next panorama view while one worker replays the previous capture.
-# Up to two captures can be outstanding. Each station waits for its perspective files and stitches.
+# Up to two captures can await perspective extraction. Each station also waits for its stitches.
 OverlapPanoramaReplay = true
 
 # Save camera poses and the frame's GPU projection for calibrated metric depth.

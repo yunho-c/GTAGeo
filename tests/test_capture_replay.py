@@ -39,6 +39,7 @@ class CapturePipelineTest(unittest.TestCase):
             self.assertEqual((root / 'station_rgb.jpg').read_bytes(), b'old')
             self.assertTrue(frame.with_suffix('.rdc.failed').is_file())
             self.assertFalse(frame.with_suffix('.rdc.ok').exists())
+            self.assertFalse(frame.with_suffix('.rdc.extracted').exists())
 
     def test_interrupted_replay_can_be_retried_from_retained_frame(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -81,6 +82,7 @@ class CapturePipelineTest(unittest.TestCase):
             self.assertTrue(frame.is_file())
             self.assertTrue(frame.with_suffix('.rdc.failed').is_file())
             self.assertFalse(frame.with_suffix('.rdc.ok').exists())
+            self.assertFalse(frame.with_suffix('.rdc.extracted').exists())
 
     def check_station(self, overlap):
         # A 64x64 full-screen triangle writes RGB (204,102,51), depth .375,
@@ -132,6 +134,7 @@ class CapturePipelineTest(unittest.TestCase):
                 if overlap:
                     self.assertTrue(captures[-1].with_suffix('.rdc.ok').is_file())
                     self.assertTrue(captures[-2].is_file())
+                    self.assertTrue(captures[-2].with_suffix('.rdc.extracted').is_file())
                     self.assertFalse(captures[-2].with_suffix('.rdc.ok').exists())
                 release.set()
                 expected = {'_rgb.jpg': 18, '_depth.exr': 6, '_stencil.png': 6}
@@ -148,6 +151,7 @@ class CapturePipelineTest(unittest.TestCase):
 
             if overlap:
                 self.assertTrue(all(p.with_suffix('.rdc.ok').is_file() for p in captures))
+                self.assertFalse(any(p.with_suffix('.rdc.extracted').exists() for p in captures))
 
             for suffix, count in expected.items():
                 self.assertEqual(len(list(ground.glob('*' + suffix))), count + 1)

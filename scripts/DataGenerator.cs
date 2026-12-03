@@ -958,20 +958,42 @@ namespace DataGeneration
             throw new TimeoutException($"Timed out waiting for RenderDoc to finish '{file ?? (prefix + "*.rdc")}'.");
         }
 
-        private static void WaitForReplay(Queue<string> pending)
+        private sealed class ReplayWindow
         {
-            string capture = pending.Peek();
+            private readonly Queue<string> replays = new Queue<string>();
+            private readonly List<string> stitches = new List<string>();
+
+            public void Enqueue(string capture) => replays.Enqueue(capture);
+
+            public void WaitForSlot()
+            {
+                if (replays.Count < 2) return;
+                string oldest = replays.Peek();
+                if (!WaitForReplay(oldest, allowStitchInProgress: true)) stitches.Add(oldest);
+                replays.Dequeue();
+            }
+
+            public void Drain()
+            {
+                foreach (string capture in replays) WaitForReplay(capture);
+                foreach (string capture in stitches) WaitForReplay(capture);
+            }
+        }
+
+        private static bool WaitForReplay(string capture, bool allowStitchInProgress = false)
+        {
             var timer = System.Diagnostics.Stopwatch.StartNew();
             while (!File.Exists(capture + ".ok"))
             {
                 if (File.Exists(capture + ".failed"))
                     throw new IOException($"Replay failed for '{capture}': {File.ReadAllText(capture + ".failed")}");
+                if (allowStitchInProgress && File.Exists(capture + ".extracted")) return false;
                 if (timer.ElapsedMilliseconds >= 600000)
                     throw new TimeoutException($"Timed out waiting for replay of '{capture}'.");
                 Script.Wait(25);
             }
             File.Delete(capture + ".ok");
-            pending.Dequeue();
+            return true;
         }
 
         private static void WaitForFile(string filePath, int intervalMs = 200, int timeoutMs = 30000)
@@ -1019,7 +1041,7 @@ namespace DataGeneration
         [System.Runtime.InteropServices.DllImport("GTAGeoDirectRgb.asi")]
         private static extern void CancelDirectRgb();
 
-        private static void CaptureDirectRgb(string path, Camera camera, Queue<string> pending)
+        private static void CaptureDirectRgb(string path, Camera camera, ReplayWindow pending)
         {
             string frame = path + ".direct-" + Guid.NewGuid().ToString("N") + ".rgbframe";
             string temporary = frame + ".tmp";
@@ -1044,12 +1066,11 @@ namespace DataGeneration
                 CancelDirectRgb();
                 if (File.Exists(temporary)) File.Delete(temporary);
             }
-            var queue = pending ?? new Queue<string>();
-            queue.Enqueue(frame);
-            if (pending == null) WaitForReplay(queue);
+            if (pending == null) WaitForReplay(frame);
+            else pending.Enqueue(frame);
         }
 
-        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true, int? turnSettleMs = null, Queue<string> pending = null, bool directRgb = false)
+        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true, int? turnSettleMs = null, ReplayWindow pending = null, bool directRgb = false)
         {
             // Create the directory for the data if it doesn't exist yet
             Directory.CreateDirectory(dataPath);
@@ -1071,7 +1092,7 @@ namespace DataGeneration
 
                 // Trigger the frame capture using RenderDoc
                 string path = Path.Combine(dataPath, fileName);
-                if (pending != null && pending.Count >= 2) WaitForReplay(pending);
+                pending?.WaitForSlot();
                 if (directRgb)
                 {
                     CaptureDirectRgb(path, camera, pending);
@@ -1126,7 +1147,7 @@ namespace DataGeneration
             }
         }
 
-        private static void RenderPanoramaViews(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPositionOrNull, Queue<string> pending)
+        private static void RenderPanoramaViews(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPositionOrNull, ReplayWindow pending)
         {
             // Get the current camera position if not given as parameter
             if (cameraPositionOrNull == null) cameraPositionOrNull = GameData.GetCameraPosition(null);
@@ -1383,7 +1404,7 @@ namespace DataGeneration
                 while (i >= 0)
                 {
                     var pending = groundView == GroundViewOption.Panorama && GlobalConfig.Config.Generation.OverlapPanoramaReplay
-                        ? new Queue<string>() : null;
+                        ? new ReplayWindow() : null;
                     // Set the file name
                     string fileName = DateTime.Now.ToString("yyyyMMdd-HHmmss");
                     if (location == LocationOption.MapBased) fileName = string.Format("{0}_{1:D7}", renderTargets.Locations[i].Setting.ToFileString(), i);
@@ -1461,7 +1482,7 @@ namespace DataGeneration
                         }
                     }
 
-                    while (pending != null && pending.Count > 0) WaitForReplay(pending);
+                    pending?.Drain();
 
                     // Mark the location as rendered, save the locations to the file, and sort the metadata
                     if (location == LocationOption.MapBased && groundView != GroundViewOption.None)

@@ -201,7 +201,14 @@ class EventHandler(FileSystemEventHandler):
                     and view.endswith(CONFIG['Panorama']['PanoramaHeadings'][count-1])):
                 stitches.append((dest, count))
         if stitches:
-            self.stitch_worker.submit(self.finish_stitched_replay, frame, stitches)
+            # Perspective files are published. The final acknowledgement still covers the stitches.
+            extracted = Path(str(frame) + '.extracted')
+            extracted.touch()
+            try:
+                self.stitch_worker.submit(self.finish_stitched_replay, frame, stitches)
+            except Exception:
+                extracted.unlink(missing_ok=True)
+                raise
         else:
             self.acknowledge_replay(frame)
 
@@ -210,9 +217,11 @@ class EventHandler(FileSystemEventHandler):
             for path, count in stitches:
                 if process_cubemaps(path, count) is None:
                     raise RuntimeError(f'Missing panorama faces for {path}')
+            Path(str(frame) + '.extracted').unlink(missing_ok=True)
             self.acknowledge_replay(frame)
         except Exception as error:
             self.replay_failed(frame, error, True)
+            Path(str(frame) + '.extracted').unlink(missing_ok=True)
 
     @staticmethod
     def acknowledge_replay(frame):
