@@ -15,7 +15,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import json
-import numpy as np
+from direct_depth import depth_projection
 import logging
 import sys
 
@@ -78,22 +78,6 @@ def get_drawcalls(controller: renderdoc.ReplayController) -> None:
                              if action.flags & renderdoc.ActionFlags.Present
                              and action.copyDestination != renderdoc.ResourceId.Null()), None)
     return gbuffer_drawcalls, rgb_drawcall
-
-
-def depth_projection(matrix, min_depth, max_depth):
-    """Recover device_depth = offset + scale / camera_z from the row-vector D3D transform."""
-    m = np.asarray(matrix, dtype=float).reshape(4, 4)
-    z, w = m[:3, 2], m[:3, 3]
-    if not np.isfinite(m).all() or np.dot(w, w) < 1e-10 or not 0 <= min_depth < max_depth <= 1:
-        return None
-    coefficient = np.dot(z, w) / np.dot(w, w)
-    if not np.allclose(z, coefficient * w, rtol=1e-4, atol=1e-8):
-        return None
-    offset = min_depth + (max_depth - min_depth) * coefficient
-    scale = (max_depth - min_depth) * (m[3, 2] - coefficient * m[3, 3])
-    if scale <= 0 or offset > 1e-8:
-        return None
-    return {'device_depth_offset': float(offset), 'device_depth_scale': float(scale)}
 
 
 def get_depth_projection(controller, draws):

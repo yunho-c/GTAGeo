@@ -17,6 +17,10 @@ def encode_direct_rgb(frame: Path, destination: Path, resolution: int):
         data = stream.read(width * height * 4 + 1)
     if len(data) != width * height * 4:
         raise ValueError(f'Incorrect direct RGB byte count in {frame}')
+    write_rgb(data, width, height, fmt, destination)
+
+
+def write_rgb(data, width, height, fmt, destination):
     image = np.frombuffer(data, dtype=np.uint8).reshape(height, width, 4)
     conversion = cv2.COLOR_RGBA2BGR if fmt in (28, 29) else cv2.COLOR_BGRA2BGR
     bgr = cv2.cvtColor(image, conversion)

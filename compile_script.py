@@ -78,6 +78,13 @@ def initialize_scripts() -> None:
                         '-p:Platform=x64'], check=True)
         shutil.copy2(scripts / 'bin/x64/Release/GTAGeoDirectRgb.asi', Path(CONFIG['Paths']['GTAV']))
 
+    if CONFIG['Generation'].get('DirectDepthMode', 'off') != 'off':
+        scripts = Path(CONFIG['Paths']['Scripts'])
+        subprocess.run([find_vs_tool(Path(CONFIG['Paths']['VS']), 'Current/bin/MSBuild.exe'),
+                        scripts / 'direct_depth/DirectDepth.vcxproj', '-p:Configuration=Release',
+                        '-p:Platform=x64'], check=True)
+        shutil.copy2(scripts / 'bin/x64/Release/GTAGeoDirectDepth.addon64', Path(CONFIG['Paths']['GTAV']))
+
     # Create the directory for the scripts if it doesn't exist yet
     (Path(CONFIG['Paths']['GTAV']) / 'scripts').mkdir(parents=True, exist_ok=True)
 

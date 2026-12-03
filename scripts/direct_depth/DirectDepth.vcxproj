@@ -1,0 +1,28 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals"><ProjectGuid>{A539196A-B1BA-4C36-91B5-E96165829674}</ProjectGuid><WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration"><ConfigurationType>DynamicLibrary</ConfigurationType><PlatformToolset>v143</PlatformToolset><CharacterSet>Unicode</CharacterSet></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)..\bin\x64\Release\</OutDir><IntDir>$(ProjectDir)..\obj\x64\DirectDepth\</IntDir>
+    <TargetName>GTAGeoDirectDepth</TargetName><TargetExt>.addon64</TargetExt>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile><LanguageStandard>stdcpp17</LanguageStandard><Optimization>MaxSpeed</Optimization><RuntimeLibrary>MultiThreaded</RuntimeLibrary><ExceptionHandling>Sync</ExceptionHandling><AdditionalIncludeDirectories>$(ReShadeSDK)\include;$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <Link><AdditionalDependencies>d3dcompiler.lib;dxguid.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+  </ItemDefinitionGroup>
+  <Target Name="CheckSDK" BeforeTargets="PrepareForBuild" Condition="!Exists('$(ReShadeSDK)\include\reshade.hpp')"><Error Text="Set ReShadeSDK to the ReShade v6.7.3 SDK checkout." /></Target>
+  <ItemGroup>
+    <ClCompile Include="DirectDepth.cpp" />
+    <CustomBuild Include="ReadDepth.hlsl">
+      <Command>fxc /nologo /T cs_5_0 /E Single /Fh "$(IntDir)Single.h" /Vn singleShader "%(FullPath)"
+if errorlevel 1 exit /b 1
+fxc /nologo /T cs_5_0 /E Multi /Fh "$(IntDir)Multi.h" /Vn multiShader "%(FullPath)"</Command>
+      <Outputs>$(IntDir)Single.h;$(IntDir)Multi.h</Outputs>
+    </CustomBuild>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

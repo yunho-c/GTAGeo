@@ -67,6 +67,10 @@ namespace DataGeneration
             if (this.Generation.PanoramaTurnSettleMs < 0)
                 throw new ArgumentOutOfRangeException(nameof(ConfigGeneration.PanoramaTurnSettleMs));
             this.Random.ValidateRandomLists();
+            if (!new[] { "off", "compare", "capture" }.Contains(this.Generation.DirectDepthMode))
+                throw new ArgumentException("DirectDepthMode must be off, compare, or capture.");
+            if (this.Generation.DirectDepthMode != "off" && (!this.Generation.GenerateDepth || !this.Generation.ExportOpenCVCameras))
+                throw new ArgumentException("Direct depth capture requires GenerateDepth and ExportOpenCVCameras.");
             this.Map.ValidateMapDimensions();
             this.Panorama.ValidatePanoramaHeadings();
         }
@@ -105,6 +109,7 @@ namespace DataGeneration
         public bool ExportOpenCVCameras { get; set; }
         public bool OverlapPanoramaReplay { get; set; }
         public bool DirectPanoramaRgb { get; set; }
+        public string DirectDepthMode { get; set; } = "off";
         public bool OverlapMetricVerification { get; set; }
         public string WaitForFileRGB { get; set; } = "";
         public string WaitForFileDepth { get; set; } = "";
@@ -1041,36 +1046,65 @@ namespace DataGeneration
         [System.Runtime.InteropServices.DllImport("GTAGeoDirectRgb.asi")]
         private static extern void CancelDirectRgb();
 
-        private static void CaptureDirectRgb(string path, Camera camera, ReplayWindow pending)
+        [System.Runtime.InteropServices.DllImport("GTAGeoDirectDepth.addon64", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+        private static extern int RequestDirectDepth(string path, uint size, IntPtr isFrameCapturing);
+        [System.Runtime.InteropServices.DllImport("GTAGeoDirectDepth.addon64")]
+        private static extern int DirectDepthStatus();
+        [System.Runtime.InteropServices.DllImport("GTAGeoDirectDepth.addon64")]
+        private static extern void CancelDirectDepth();
+
+        private static bool CaptureDirectFrame(string path, Camera camera, ReplayWindow pending, bool depth, RenderDoc paired)
         {
-            string frame = path + ".direct-" + Guid.NewGuid().ToString("N") + ".rgbframe";
+            string token = Guid.NewGuid().ToString("N");
+            string frame = path + ".direct-" + token + (depth ? ".depthframe" : ".rgbframe");
             string temporary = frame + ".tmp";
             int[] size = GameData.GetResolution();
             if (size[0] != size[1]) throw new InvalidOperationException("Direct panorama capture requires a square viewport.");
-            System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(RequestDirectRgb(temporary, (uint)size[0]));
+            string prefix = path + "_tmp_" + token;
+            string previous = null;
+            if (paired != null)
+            {
+                paired.API.SetCaptureFilePathTemplate(prefix);
+                uint count = paired.API.GetNumCaptures();
+                if (count > 0) previous = paired.GetCapturePath(count - 1);
+            }
+            IntPtr isCapturing = paired == null ? IntPtr.Zero :
+                System.Runtime.InteropServices.Marshal.GetFunctionPointerForDelegate(paired.API.IsFrameCapturing);
+            int request = depth ? RequestDirectDepth(temporary, (uint)size[0], isCapturing) : RequestDirectRgb(temporary, (uint)size[0]);
+            System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(request);
             try
             {
+                if (paired != null) paired.API.TriggerCapture();
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 int status;
-                while ((status = DirectRgbStatus()) == unchecked((int)0x8000000A)) // E_PENDING
+                while ((status = depth ? DirectDepthStatus() : DirectRgbStatus()) == unchecked((int)0x8000000A)) // E_PENDING
                 {
-                    if (timer.ElapsedMilliseconds > 10000) throw new TimeoutException("No direct RGB frame arrived at Present.");
+                    if (timer.ElapsedMilliseconds > 10000) throw new TimeoutException("No direct frame arrived at Present.");
                     Script.Wait(0);
                 }
+                // A changing scene can finish before the predicted draw. Keep this camera
+                // alive for the ordinary RenderDoc path if its direct sample is unavailable.
+                if (depth && paired == null && (status == unchecked((int)0x800704D5)  // ERROR_RETRY
+                    || status == unchecked((int)0x887A0002)  // DXGI_ERROR_NOT_FOUND (shader layout)
+                    || status == unchecked((int)0x887A0004)  // DXGI_ERROR_UNSUPPORTED (surface)
+                    || status == unchecked((int)0x80004002))) // E_NOINTERFACE (shader)
+                    return false;
                 System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(status);
+                if (paired != null) File.Move(WaitForCompleteCapture(paired, previous, prefix), frame + ".reference");
                 if (GlobalConfig.Config.Generation.ExportOpenCVCameras) MetadataLogger.SaveOpenCVCamera(path, camera);
                 File.Move(temporary, frame);
             }
             finally
             {
-                CancelDirectRgb();
+                if (depth) CancelDirectDepth(); else CancelDirectRgb();
                 if (File.Exists(temporary)) File.Delete(temporary);
             }
             if (pending == null) WaitForReplay(frame);
             else pending.Enqueue(frame);
+            return true;
         }
 
-        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true, int? turnSettleMs = null, ReplayWindow pending = null, bool directRgb = false)
+        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true, int? turnSettleMs = null, ReplayWindow pending = null, bool directRgb = false, bool depthFace = false)
         {
             // Create the directory for the data if it doesn't exist yet
             Directory.CreateDirectory(dataPath);
@@ -1093,9 +1127,11 @@ namespace DataGeneration
                 // Trigger the frame capture using RenderDoc
                 string path = Path.Combine(dataPath, fileName);
                 pending?.WaitForSlot();
-                if (directRgb)
+                string depthMode = GlobalConfig.Config.Generation.DirectDepthMode;
+                bool directDepth = depthFace && depthMode != "off";
+                if ((directRgb || directDepth) && CaptureDirectFrame(path, camera, pending, directDepth,
+                    directDepth && depthMode == "compare" ? renderDoc : null))
                 {
-                    CaptureDirectRgb(path, camera, pending);
                     metadataLogger.LogMetadata(Path.Combine(new DirectoryInfo(dataPath).Name, fileName), camera);
                     return;
                 }
@@ -1166,7 +1202,7 @@ namespace DataGeneration
                 bool waitForDepthStencil = i < 6;
                 int? turnSettleMs = i == 0 ? null : GlobalConfig.Config.Generation.PanoramaTurnSettleMs;
                 bool directRgb = !waitForDepthStencil && GlobalConfig.Config.Generation.DirectPanoramaRgb;
-                RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil, turnSettleMs, pending, directRgb);
+                RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil, turnSettleMs, pending, directRgb, waitForDepthStencil);
             }
         }
 
@@ -1469,7 +1505,7 @@ namespace DataGeneration
                         try
                         {
                             // Render the aerial-view
-                            RenderSingleView(renderDoc, metadataLogger, GlobalConfig.Config.Paths.DataAerialView, fileName, cameraPosition, cameraRotation, GlobalConfig.Config.Camera.AerialFOV, pending: pending);
+                            RenderSingleView(renderDoc, metadataLogger, GlobalConfig.Config.Paths.DataAerialView, fileName, cameraPosition, cameraRotation, GlobalConfig.Config.Camera.AerialFOV, pending: pending, depthFace: groundView == GroundViewOption.Panorama);
                         }
                         finally
                         {

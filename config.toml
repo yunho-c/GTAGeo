@@ -88,6 +88,10 @@ ExportOpenCVCameras = false
 # Capture the 12 RGB-only headings through Script Hook V's DX11 Present callback.
 DirectPanoramaRgb = false
 
+# "compare" checks direct depth against same-frame RenderDoc. "capture" skips those replays.
+# Build and setup instructions are in scripts/direct_depth/README.md.
+DirectDepthMode = "off"
+
 # Export and verify each completed station while the next planned station is captured.
 OverlapMetricVerification = false
 

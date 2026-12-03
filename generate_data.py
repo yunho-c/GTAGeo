@@ -90,7 +90,10 @@ def process_cubemaps(file_path: Path, number_of_cubemaps: int) -> Path | None:
     # Load all cubemaps
     cubemaps = []
     for cubemap_file_path in cubemap_file_paths:
-        cubemaps.append(ppt.load_image(str(cubemap_file_path)))
+        face = ppt.load_image(str(cubemap_file_path))
+        if modality == 'depth' and CONFIG['Generation'].get('DirectDepthMode', 'off') != 'off' and face.ndim == 3:
+            face = face[..., 0]
+        cubemaps.append(face)
 
     # Stitch the panorama and save it
     pano_size = (2 * cubemaps[0].shape[0], 4 * cubemaps[0].shape[1])
@@ -131,6 +134,24 @@ class EventHandler(FileSystemEventHandler):
 
         # Ignore all files that are not RDC files
         frame = Path(event.dest_path)
+        if not event.is_directory and frame.suffix == '.depthframe':
+            job = re.fullmatch(r'(.+)\.direct-[0-9a-f]{32}', frame.stem)
+            if job and frame.parent in (Path(CONFIG['Paths']['DataGroundViewPano']), Path(CONFIG['Paths']['DataAerialView'])):
+                try:
+                    from direct_depth import encode_direct_depth, compare_reference
+                    gen = CONFIG['Generation']
+                    started = time.perf_counter()
+                    encode_direct_depth(frame, gen, self.save_rgb, self.save_stencil)
+                    LOGGER.info('Decoded direct depth for %s in %.3f s', job[1], time.perf_counter() - started)
+                    if gen.get('DirectDepthMode') == 'compare':
+                        reference = Path(str(frame) + '.reference')
+                        rdc_to_data(str(reference), self.save_rgb, True, self.save_stencil)
+                        compare_reference(frame, reference, gen, self.save_rgb, self.save_stencil)
+                        LOGGER.info('Direct depth matched paired RenderDoc capture for %s', job[1])
+                    self.publish_replay(frame, job[1], True, self.save_stencil)
+                except Exception as error:
+                    self.replay_failed(frame, error, True)
+            return
         if not event.is_directory and frame.suffix == '.rgbframe':
             job = re.fullmatch(r'(.+)\.direct-[0-9a-f]{32}', frame.stem)
             if job and frame.parent == Path(CONFIG['Paths']['DataGroundViewPano']):
