@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Mesh extension · GTAGeo</title>
+    <style>
+      :root{--ink:#182421;--muted:#586660;--paper:#fafbf7;--rule:#dbe0da;--accent:#086752;--glow:#5ce2af;--dim:#a4b2be;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+      *{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.4 "Avenir Next","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+      h1,h2,h3,p{margin:0}button,select{font:inherit;color:inherit;cursor:pointer}button,a{touch-action:manipulation}button{background:transparent;border:0}button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #2891eb;outline-offset:2px}button:disabled{opacity:.5;cursor:progress}button svg,header svg{width:17px;height:17px;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+      header,.line,.row,.flex,.btn,.segment,#options,.tools,.brand{display:flex;align-items:center}
+      header,.line,.row{justify-content:space-between}
+      header{padding:0 26px;height:64px;border-bottom:1px solid var(--rule);background:white}
+      .brand{font-weight:650;font-size:17px;letter-spacing:-.6px;gap:9px}.brand>svg{width:29px;height:29px;color:var(--accent);stroke-width:1.6}
+      h1{font-size:17px;font-weight:500;letter-spacing:-.5px}
+      .slash{font-weight:400;color:#b1bab5;margin:0 4px}.micro{font:11px/1.4 var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+      .tag{font-size:10px;letter-spacing:.06em;color:#25664e;background:#e4f3e9;padding:4px 7px;border-radius:4px;white-space:nowrap}
+      .flex{gap:10px}.btn{gap:7px;border:1px solid var(--rule);font-size:13px;font-weight:550;border-radius:7px;height:35px;padding:0 13px;justify-content:center}.btn:hover,.scene:hover{background:#eef2ed}
+      .btn.primary{color:white;background:var(--accent);border-color:var(--accent)}.btn.primary:hover{background:#054d3e}
+      #scenes{display:grid;grid-template-columns:repeat(4,1fr);background:#f5f6f2;border-bottom:1px solid var(--rule)}
+      .scene{text-align:left;display:flex;gap:17px;padding:17px 24px;align-items:center;border-right:1px solid var(--rule);position:relative}
+      .scene:last-child{border:0}.scene strong{font-size:15px;letter-spacing:-.35px;display:block;font-weight:600}.scene small{color:var(--muted);font-size:12px;display:block;margin-top:2px}.scene svg{width:55px;height:43px;color:#82918b;flex-shrink:0}
+      .scene[aria-pressed=true]{background:#e5f3eb;color:#04533e;box-shadow:inset 0 -3px var(--accent)}.scene[aria-pressed=true] svg{color:var(--accent)}
+      main{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,30vw,418px);min-height:620px;height:calc(100dvh - 142px)}
+      #stage{position:relative;isolation:isolate;background-color:#142025;background-image:radial-gradient(#43505675 .75px,transparent 1px);background-size:22px 22px;color:#f0f8f7;overflow:hidden;user-select:none}
+      #stage canvas{position:absolute;inset:0;width:100%;height:100%}#mesh{cursor:grab;touch-action:none}#mesh:active{cursor:grabbing}#marks{pointer-events:none}
+      .tools{position:absolute;top:18px;left:20px;right:20px;justify-content:space-between;gap:8px}.segment,.toolset{background:#18292ef2;border:1px solid #70868666;border-radius:9px;display:flex;padding:4px;box-shadow:0 2px 12px #0d151820}
+      .segment button,.toolset button{display:flex;align-items:center;justify-content:center;gap:6px;border-radius:5px;padding:0 13px;height:32px;font-size:13px;font-weight:550;color:#dbe5e5}
+      .toolset button{padding:0 10px}.segment button:hover,.toolset button:hover{background:#334649}.segment button[aria-pressed=true]{color:#172d2b;background:#f8faf8}
+      .toolset button+button{margin-left:1px}.legend{position:absolute;bottom:17px;left:20px;right:18px;display:flex;align-items:flex-end;justify-content:space-between;gap:10px;pointer-events:none}
+      #options{flex-wrap:wrap;background:#15252af2;border:1px solid #7b939552;border-radius:8px;min-height:40px;padding:8px 13px;gap:8px 17px;pointer-events:auto}
+      label{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;font-weight:500}input{width:14px;height:14px;accent-color:var(--glow);margin:0}#gaps{accent-color:#ffab69}
+      #tips{font-size:11px;color:#b6c3c6;line-height:1.85;text-align:right;text-shadow:0 1px 3px #000}
+      #legend{position:absolute;top:76px;left:24px;display:flex;flex-wrap:wrap;gap:6px 15px;pointer-events:none;max-width:90%;text-shadow:0 1px 4px #000}#legend span{font-size:12px;display:flex;align-items:center;gap:7px}
+      .dot{width:9px;height:9px;border-radius:2px;display:inline-block;background:var(--dim)}.dot.add{background:var(--glow)}.dot.cam{background:#fff7a2;border-radius:50%}.dot.warn{background:#ff954d}
+      #notice{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#18292eee;color:white;border-radius:8px;padding:13px 18px;max-width:87%;pointer-events:none}
+      aside{overflow:auto;scrollbar-width:thin;scrollbar-color:#bccec6 transparent}
+      section{padding:20px 25px;border-bottom:1px solid var(--rule)}section:last-child{border-bottom:0}
+      h2{font-size:25px;font-weight:600;line-height:1.18;letter-spacing:-.9px;margin:7px 0}h3{font-size:15px;letter-spacing:-.25px;font-weight:620}
+      p{font-size:13px;color:var(--muted);line-height:1.52}.row{gap:8px;margin:9px 0 0;font-size:13px;color:#53605d}.row b,.row strong{color:var(--ink);font-weight:550}
+      #identity .line{margin-bottom:3px}.pill{font-size:11px;font-weight:600;color:#5b4c28;background:#f5ebd7;border-radius:5px;padding:3px 7px}
+      a{color:var(--accent);font-weight:550;text-underline-offset:3px}.link{font-size:12px}
+      #identity p{margin:4px 0 10px}
+      #range{font-size:12px;background:#fff;border:1px solid #cdd7d1;border-radius:6px;padding:4px 7px;color:#23483d}
+      .readout{display:flex;gap:10px;align-items:center;padding:10px 0 11px}
+      .readout strong{font-size:clamp(25px,2.2vw,33px);font-weight:560;letter-spacing:-1.3px;line-height:1.25}.readout strong:last-of-type{color:var(--accent)}.readout span{font-size:22px;color:#88938f}.readout small{color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap;margin-left:auto}
+      .rail{height:9px;border-radius:3px;background:#e4e9e6;overflow:hidden;display:flex}.rail i{display:block;background:#9ba9b3}.rail i.new{background:#119775}
+      .caption{color:var(--muted);font-size:12px;margin-top:7px}.stat{color:var(--accent);font-size:19px;font-weight:600;letter-spacing:-.3px}
+      .note{border-left:3px solid #dfaa63;padding-left:11px;margin-top:13px;color:#63513a}
+      #coverage p{margin-top:8px}details{margin-top:14px}summary{font-weight:600;font-size:13px;cursor:pointer;color:var(--accent)}
+      dialog{padding:24px;color:var(--ink);border:1px solid var(--rule);border-radius:12px;max-width:min(620px,94vw);max-height:90vh;box-shadow:0 14px 40px #0002}dialog::backdrop{background:#10272996}dialog h3{margin:17px 0 4px}dialog p{font-size:14px}dialog .line{margin-bottom:12px}dialog .line h2{margin:0}
+      table{border-collapse:collapse;width:100%;font-size:12px;margin:7px auto}td,th{padding:5px 0;border-bottom:1px solid var(--rule);text-align:right}th{font-weight:550;color:var(--muted)}th:first-child,td:first-child{text-align:left}
+      .toolset button[aria-pressed=true]{background:#ddf3e8;color:var(--accent)}
+      @media(max-width:1180px){.toolset span{display:none}}
+      @media(max-width:1120px){.scene{gap:9px;padding:17px 12px}.scene svg{width:42px}.scene strong{font-size:14px}#tips{display:none}section{padding:16px 18px}.segment button{padding:0 9px}.toolset button{padding:0 8px}}
+      @media(max-width:880px){header{padding:0 14px}.scene svg{display:none}main{grid-template-columns:1fr;height:auto}#stage{height:63dvh;min-height:415px}aside{overflow:visible;display:grid;grid-template-columns:1fr 1fr}section{border-right:1px solid var(--rule)}#tips{display:block}}
+      @media(max-width:640px){.brand>span,.brand .tag,.brand b,.btn span#savetext,#tips,.toolset span{display:none}header{height:55px;padding:0 10px}.brand,.flex{gap:6px}.brand>svg{width:24px}h1{font-size:15px}.btn{font-size:12px;padding:0 8px;gap:4px}#scenes{grid-template-columns:repeat(2,1fr)}.scene{padding:8px 10px;border-bottom:1px solid var(--rule)}.scene strong{font-size:13px}.scene small{font-size:11px}.tools{top:10px;left:9px;right:9px}.toolset button{padding:0 6px}.segment button{padding:0 8px}.segment button,.toolset button{font-size:11px;height:28px}.legend{left:10px;right:10px;bottom:12px}#legend{left:13px;top:53px;gap:4px 10px}#legend span{font-size:11px}#stage{min-height:350px;height:53dvh}#options{gap:6px 12px;padding:8px 10px}label{font-size:11px}aside{display:block}#identity h2{font-size:22px}section{padding:17px}dialog{padding:16px}}
+      @media(max-width:800px){#tips{display:none}}
+      @media(max-width:440px){.tools{gap:3px}.toolset button,.segment button{padding:0 5px}.toolset button svg{width:15px}.toolset,.segment{padding:3px}}
+      @media(max-width:375px){.toolset #plus,.toolset #minus{display:none}}
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 28 28" aria-hidden="true">
+          <path d="m14 3 12 6-12 6L2 9z" fill="#58dbae" />
+          <path d="m2 14 12 6 12-6M2 19l12 6 12-6" /></svg
+        ><b>GTAGeo</b><span class="slash">/</span>
+        <h1>Mesh extension</h1>
+        <span class="micro tag">Prototype 01</span>
+      </div>
+      <div class="flex">
+        <button id="about" class="btn">Method</button
+        ><button
+          id="save"
+          class="btn primary"
+          disabled
+          aria-label="Download extended GLB"
+        >
+          <svg viewBox="0 0 20 20">
+            <path d="M10 2v11m-4-4 4 4 4-4M3 13v4h14v-4" /></svg
+          ><span id="savetext">Download</span> GLB
+        </button>
+      </div>
+    </header>
+    <nav aria-label="Prototype scenes" id="scenes"></nav>
+    <main>
+      <div id="stage">
+        <canvas
+          id="mesh"
+          aria-label="3D mesh comparison. Drag to rotate, shift-drag to pan, scroll to zoom."
+          tabindex="0"
+        ></canvas
+        ><canvas id="marks" aria-hidden="true"></canvas>
+        <div class="tools">
+          <div class="segment" role="group" aria-label="Visible geometry">
+            <button data-mode="base" title="1">Original crop</button
+            ><button data-mode="both" title="2" aria-pressed="true">
+              Extended</button
+            ><button data-mode="add" title="3">Added only</button>
+          </div>
+          <div class="toolset">
+            <button
+              id="pose"
+              title="Match the screenshot camera"
+              aria-pressed="false"
+              aria-label="Screenshot pose"
+            >
+              <svg viewBox="0 0 20 20">
+                <path d="M2 6h4l2-3h4l2 3h4v11H2z" />
+                <circle cx="10" cy="11" r="3.3" /></svg
+              ><span>Screenshot pose</span>
+            </button>
+            <button id="top" title="Top view" aria-label="Top view">
+              <svg viewBox="0 0 20 20">
+                <path d="m10 2 7 15-7-4-7 4zM10 2v11" /></svg
+              ><span>Top</span>
+            </button>
+            <button id="minus" title="Zoom out" aria-label="Zoom out">
+              <svg viewBox="0 0 20 20"><path d="M4 10h12" /></svg></button
+            ><button id="plus" title="Zoom in" aria-label="Zoom in">
+              <svg viewBox="0 0 20 20"><path d="M4 10h12M10 4v12" /></svg>
+            </button>
+            <button id="fit" title="Reset view" aria-label="Reset view">
+              <svg viewBox="0 0 20 20">
+                <path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5" /></svg
+              ><span>Reset</span>
+            </button>
+          </div>
+        </div>
+        <div id="legend"></div>
+        <div class="legend">
+          <div id="options">
+            <label><input type="checkbox" checked id="cams" />Cameras</label>
+            <label
+              ><input type="checkbox" checked id="plants" />Vegetation</label
+            >
+            <label
+              ><input
+                type="checkbox"
+                checked
+                id="near"
+                aria-label="Added Near"
+              />Near</label
+            ><label
+              ><input type="checkbox" checked id="color" />Highlight</label
+            >
+            <label title="Show unresolved 1 m cells beyond the original hull"
+              ><input type="checkbox" id="gaps" />Gaps</label
+            >
+          </div>
+          <div id="tips">
+            Drag to orbit · Shift-drag to pan · Scroll to zoom<br />Press 1 / 2
+            / 3 to compare
+          </div>
+        </div>
+        <div id="notice" role="status">Loading geometry…</div>
+      </div>
+      <aside>
+        <section id="identity"></section>
+        <section>
+          <div class="line">
+            <h3>First-hit agreement</h3>
+            <select id="range" aria-label="Depth range">
+              <option value="nearby">Within 20 m</option>
+              <option value="all">All ranges</option>
+            </select>
+          </div>
+          <div id="agreement"></div>
+        </section>
+        <section id="coverage"></section>
+        <section id="geometry"></section>
+      </aside>
+    </main>
+    <dialog id="method">
+      <div class="line">
+        <h2>Reading the comparison</h2>
+        <form method="dialog"><button class="btn">Close</button></form>
+      </div>
+      <p>
+        These four scenes use the released captured-depth convex hull as the
+        baseline. Each tab shows its previous classification at the 10% cutoff.
+        The test scene is for inspection only.
+      </p>
+      <h3>Screenshot pose</h3>
+      <p>
+        The camera button uses the rounded free-flight position, heading, pitch
+        and horizontal field of view from the screenshot for this scene. The
+        frame shows the original viewport proportions. The active station is
+        green. Orbit, pan or zoom to return to free inspection.
+      </p>
+      <h3>How the extension works</h3>
+      <p>
+        The original crop stays intact. Outside it, the prototype clips HD and
+        Near solid triangles and vegetation to 2 m blocks around recorded
+        returns within 30 m, with one block of padding. It preserves source
+        geometry and plant alpha masks. The highlight marks the addition,
+        regardless of whether a camera saw it.
+      </p>
+      <h3>First-hit agreement</h3>
+      <p>
+        For each valid pixel in the four 1024 × 1024 cardinal depth faces,
+        compare the first mesh intersection with recorded axial depth. The
+        tolerance is the larger of 25 cm or 1%. “Within 20 m” uses Euclidean
+        range. “All ranges” includes valid axial depths over 0.3 m and up to 80
+        m. A gain is a newly correct ray. A loss was correct before. New
+        foreground counts hits that became too close, including losses and
+        previously missing or distant hits.
+      </p>
+      <h3>Beyond the crop</h3>
+      <p>
+        The earlier study counted 1 m cells with at least four recorded hits,
+        one within 20 m, more than 5 m outside the old horizontal hull. A cell
+        is recovered when a strict majority of its rays across all ranges now
+        agree. Turn on Gaps to see all exterior cells on the old crop and the
+        unresolved cells on the extension in orange. Markers appear through
+        surfaces. Camera positions are numbered in capture order.
+      </p>
+      <h3>What the scores can tell us</h3>
+      <p>
+        The same captures guided the crop and the measurements. This is a
+        coverage check on those views. It does not measure performance on new
+        views. The under-coverage score measures broad gaps in surface
+        observation and stays tied to the old crop. Added geometry cannot supply
+        missing camera angles.
+      </p>
+      <p style="margin-top:12px">
+        Display settings only affect the preview. The measurements and GLB
+        download always use the complete extension with vegetation in Inspector
+        metres (+X east, +Y up, +Z south). The Inspector link opens the existing
+        release on G14W.
+      </p>
+    </dialog>
+    <!--BINARY-->
+    <script>
+      const scenes=/*SCENES*/;
+      /*APP*/
+    </script>
+  </body>
+</html>

@@ -1,0 +1,33 @@
+{
+  "scene": "20190221_150216",
+  "inspector_center_m": [
+    -1465,
+    56.5,
+    519.9
+  ],
+  "inspector_normal": [
+    -0.5679252797381232,
+    0.0,
+    -0.8230801155624975
+  ],
+  "window_width_m": 40,
+  "window_height_m": 33,
+  "plane_half_width_m": 0.25,
+  "viewport_local_bounds_px": [
+    [
+      328.6,
+      713.0
+    ],
+    [
+      457.0,
+      805.5
+    ]
+  ],
+  "samples": 290,
+  "direct": 0,
+  "gap_over_10m": 238,
+  "stations": 55,
+  "stations_on_nw_side": 23,
+  "min_nw_axis_depth_m": 124.13,
+  "stations_in_front_and_in_range": 0
+}

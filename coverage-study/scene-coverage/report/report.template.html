@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<meta name="color-scheme" content="light">
+<title>GTAGeo · Street View coverage review</title>
+<style>@@review.css@@</style>
+</head>
+<body>
+<header>
+ <div class="brand">
+  <svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" fill="#103933" rx="9"/><g stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" fill="none"><path d="M6 15 18 8l12 7-12 7z" stroke="#c2fa91"/><path d="m6 20 12 7 12-7M6 25l12 7 12-7" stroke="#e9fff6" transform="translate(0 -2)"/><path d="M14 15l4-2.4 4 2.4-4 2.4z" fill="#c2fa91"/></g></svg>
+  <b>GTAGeo</b><i></i><h1>Coverage review</h1>
+ </div>
+ <div class="actions">
+  <button id="guide" aria-label="Guide" class="quiet" title="How to read the report"><span data-icon="help"></span><span>Guide</span></button>
+  <button id="plot" aria-label="Score plot" class="line" title="Compare the scores across scenes"><span data-icon="plot"></span><span>Score plot</span></button>
+  <button id="export" aria-label="Export CSV" class="primary" title="Export scores and reviews as CSV"><span data-icon="download"></span><span>Export CSV</span></button>
+ </div>
+</header>
+<section id="tools" aria-label="Review settings">
+ <select id="scope" aria-label="Scene set">
+  <option value="current">Current · 144</option><option value="train">Train · 135</option><option value="test">Test · 9</option>
+  <option value="examples">Examples · 4</option><option value="historical">Historical · 16</option><option value="all">All scenes · 160</option>
+ </select>
+ <nav id="tabs" aria-label="Classification"></nav>
+ <div class="settings">
+  <div class="switch" role="group" aria-label="Mesh reference"><button id="crop" title="Captured-depth convex hull">Crop</button><button id="original" title="Original ground truth mesh">Original</button></div>
+  <button class="line" id="limits"><span data-icon="sliders"></span><span id="limitLabel">Cutoffs 10%</span></button>
+ </div>
+</section>
+<main>
+ <aside id="rail">
+  <div class="searchline"><label><span data-icon="search"></span><input type="search" id="search" aria-label="Search street or ID" placeholder="Search street or ID"></label>
+    <select id="statusFilter" aria-label="Review status"><option value="all">All states</option><option value="pending">Pending</option><option value="done">Reviewed</option><option value="check">Unsure</option><option value="changed">Relabeled</option><option value="near">Near cutoff</option></select>
+  </div>
+  <div class="legendrow">
+   <select id="sort" aria-label="Sort scenes"><option value="examples">Examples first</option><option value="id">Scene ID</option><option value="name">Street name</option><option value="over">Highest over</option><option value="under">Highest under</option><option value="close">Near cutoff</option><option value="stations">Most cameras</option></select>
+   <button id="sortOver" title="Sort by extra coverage">Over</button><button id="sortUnder" title="Sort by surface gap">Under</button>
+  </div>
+  <div id="list" aria-label="Scenes"></div>
+  <footer><span id="resultCount"></span><span id="reviewCount"></span></footer>
+ </aside>
+ <article id="detail">
+  <section class="titleline">
+   <div class="titletext">
+    <div class="metadata"><span id="category"></span><span id="sceneId" class="mono"></span><span id="split"></span><span id="stationCount"></span></div>
+    <h2 id="name"></h2>
+   </div>
+   <div class="actions">
+    <a class="line" id="inspect" target="_blank" rel="noopener noreferrer" title="Open this mesh in SVFN Inspector on G14W">Inspector <span data-icon="external"></span></a>
+    <div class="pager"><button id="prev" aria-label="Previous scene" title="Previous scene ["><span data-icon="left"></span></button><button id="next" aria-label="Next scene" title="Next scene ]"><span data-icon="right"></span></button></div>
+   </div>
+  </section>
+  <section id="viewbox" aria-label="Spatial preview">
+   <div id="stage">
+    <canvas id="view" tabindex="0" aria-label="Interactive 3D preview. Drag to orbit, hold Shift and drag to pan, scroll to zoom. Arrow keys rotate."></canvas>
+    <div class="camtools"><button id="orbit" title="Oblique 3D view"><span data-icon="cube"></span>3D</button><button id="plan" title="North-up footprint">Top</button></div>
+    <button id="wall" hidden aria-pressed="false" title="Show the 40 × 33 m northwest wall check">NW wall</button>
+    <div class="viewtools"><button id="plus" aria-label="Zoom in" title="Zoom in"><span data-icon="plus"></span></button><button id="minus" aria-label="Zoom out" title="Zoom out"><span data-icon="minus"></span></button><button id="fit" aria-label="Reset view" title="Reset view"><span data-icon="fit"></span></button><button id="expand" aria-label="Expand preview" title="Expand preview"><span data-icon="expand"></span></button></div>
+    <div id="hint">Drag to orbit &nbsp;·&nbsp; Shift + drag to pan &nbsp;·&nbsp; Scroll to zoom</div>
+    <div id="tip" hidden></div>
+   </div>
+   <div id="layers" aria-label="Toggle spatial layers"></div>
+  </section>
+  <section id="scores"></section>
+  <section id="reviewbar">
+    <div class="reviewtext"><b id="reviewLabel">Review classification</b><span id="saveState"></span></div>
+    <div class="actions"><button id="edit" class="line"><span data-icon="edit"></span><span id="editLabel">Relabel or note</span></button><button id="agree" class="primary"><span data-icon="check"></span><span id="agreeLabel">Confirm</span></button></div>
+  </section>
+ </article>
+ <section id="empty" hidden><h2>No scenes match</h2><p>Try another category or clear the filters.</p><button class="line" id="clear">Clear filters</button></section>
+</main>
+<dialog id="thresholds" aria-labelledby="thresholdTitle">
+ <div class="dialogtop"><h2 id="thresholdTitle">Classification cutoffs</h2><button data-close aria-label="Close"></button></div>
+ <p>Flag each direction independently when its score reaches the cutoff. Counts update as you move the sliders.</p>
+ <label class="slider">Over coverage <output id="ovalue"></output><input type="range" id="ocut" min="1" max="100" value="10"></label>
+ <label class="slider">Under coverage <output id="uvalue"></output><input type="range" id="ucut" min="1" max="100" value="10"></label>
+ <div id="tally"></div>
+ <p id="nearCount"></p>
+ <p>These cutoffs are exploratory. Changing them keeps your saved decisions and records the cutoffs you used for each review.</p>
+ <div class="dialogbottom"><button id="reset" class="line">Reset to 10%</button><button class="primary" data-close>Done</button></div>
+</dialog>
+<dialog id="help" aria-labelledby="helpTitle">
+ <div class="dialogtop"><h2 id="helpTitle">Reading the coverage review</h2><button data-close aria-label="Close"></button></div>
+ <p>We compare Street View with two mesh references. <strong>Crop</strong> is the captured-depth convex hull from Inspector. <strong>Original</strong> is its parent ground truth mesh, already clipped to the Explorer visibility hull. The original can also end short of the panorama coverage.</p>
+ <h3 class="orange">Over · Extra Street View coverage</h3>
+ <p>Orange marks nearby depth cells whose centers lie more than 5 m outside the mesh’s horizontal footprint. We count each 1 m cube once if it has at least four valid pixel hits and at least one within 20 m of a camera. The percentage uses all such nearby cubes. This includes vegetation and misses absent surfaces inside the footprint.</p>
+ <h3 class="blue">Under · Broad gaps on the mesh</h3>
+ <p>Blue marks solid surface samples more than 10 m in 3D from the closest depth-confirmed solid sample on the original mesh. We sampled 120,000 points uniformly by solid area on each original mesh. For the crop we keep samples inside its hull with a 2 mm allowance. Plant triangles are excluded.</p>
+ <p>At least one station’s depth must agree within 25 cm or 1% of axial depth, whichever is larger, for direct confirmation. A nearby wall can bridge a gap. Roofs, occlusion, range limits and geometry differences can leave gaps even when RGB imagery is available.</p>
+ <h3>How the labels work</h3>
+ <p>The two scores have different denominators. Each is compared separately with its cutoff before rounding. <strong>Both</strong> means both flags apply. <strong>Well matched</strong> means both scores are below their cutoffs. A tiny crop can have zero broad gap. Check the retained area and direct coverage too.</p>
+ <p>The cutoffs are provisional and reflect examples that include a test scene. Use separate training examples to validate any selection rule. An over flag alone cannot tell us how much a wider crop would recover.</p>
+ <h3>Spatial preview</h3>
+ <p>Click legend items to show or hide layers. White circles mark cameras. An amber center indicates a camera more than 5 m outside. The dashed footprint is projected onto a horizontal plane. Use Top to judge horizontal offsets. Hover over a camera for its ID and distance.</p>
+ <p>The offline preview subsamples each original mesh to 36,000 points before crop filtering and samples depth cells by layer. Coordinates are quantized for display. Scores use the full study measurements. The Inspector link opens the selected mesh on G14W and requires network access.</p>
+ <h3>Review and export</h3>
+ <p>Use <kbd>[</kbd> and <kbd>]</kbd> to step through results. Confirm the proposed label or save your own classification, uncertainty and notes. Reviews are separate for each mesh reference. This page tries to store them in this browser. Export CSV to keep a durable copy, especially if you move the HTML file or use private browsing.</p>
+ <h3>Data · Inspector 20261211-v1</h3>
+ <p>The 144 current scenes include 135 training scenes and 9 test scenes from the unstarred 20 m scope. Another 16 are historical. We used every valid depth pixel on four sky-filtered 1024 × 1024 cardinal faces, with axial depth above 0.3 m and up to 80 m. In 34 scenes, recorded panorama range was reprojected for some or all stations. Four reconstruction menus offer only MapAnything. Their measurements use archived camera depths.</p>
+</dialog>
+<dialog id="review" aria-labelledby="reviewTitle">
+ <div class="dialogtop"><h2 id="reviewTitle">Review scene</h2><button data-close aria-label="Cancel"></button></div>
+ <p id="reviewInfo"></p>
+ <label class="field">Your classification<select id="decision"><option value="">Pending</option><option>Over only</option><option>Under only</option><option>Both</option><option>Well matched</option><option>Unsure</option></select></label>
+ <label class="field">Notes<textarea id="note" rows="4" placeholder="What should we check before changing this crop?"></textarea></label>
+ <div class="dialogbottom"><button class="line" data-close>Cancel</button><button id="save" class="primary">Save review</button></div>
+</dialog>
+<dialog id="csv" aria-labelledby="csvTitle">
+ <div class="dialogtop"><h2 id="csvTitle">Export CSV</h2><button data-close aria-label="Close"></button></div>
+ <p>Includes measurements, computed labels, your decisions, notes, cutoffs and Inspector links. Each row represents one scene and mesh reference.</p>
+ <label class="field">Rows<select id="exportSet"></select></label>
+ <div class="dialogbottom"><button class="line" data-close>Cancel</button><button class="primary" id="download">Download CSV</button></div>
+</dialog>
+<dialog id="chart" aria-labelledby="chartTitle">
+ <div class="dialogtop"><h2 id="chartTitle">Coverage by scene</h2><button data-close aria-label="Close"></button></div>
+ <p id="chartDescription"></p><div id="plotbox"></div><div id="plotLabel"></div>
+ <p>Each dot is a scene. Dashed lines show the current cutoffs. Select a dot to open that scene in the list.</p>
+</dialog>
+<div role="status" id="toast" hidden></div>
+<script id="data" type="application/json">@@study@@</script>
+<script id="geo" type="application/json">@@geometry@@</script>
+<script>
+"use strict";
+@@viewer.js@@
+@@review.js@@
+</script>
+</body></html>

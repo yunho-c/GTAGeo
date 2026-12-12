@@ -1,0 +1,602 @@
+{
+  "current": {
+    "scenes": 144,
+    "memberships": 5159,
+    "with_range": 34,
+    "valid_depth_pixels_with_repeats": 14083918812,
+    "crop": {
+      "cutoff_5pct": {
+        "well-matched": 15,
+        "over only": 36,
+        "under only": 47,
+        "both": 46
+      },
+      "cutoff_10pct": {
+        "well-matched": 42,
+        "over only": 52,
+        "under only": 37,
+        "both": 13
+      },
+      "cutoff_15pct": {
+        "well-matched": 72,
+        "over only": 47,
+        "under only": 18,
+        "both": 7
+      },
+      "cutoff_20pct": {
+        "well-matched": 94,
+        "over only": 45,
+        "under only": 5,
+        "both": 0
+      },
+      "extra_30m": {
+        "well-matched": 33,
+        "over only": 61,
+        "under only": 34,
+        "both": 16
+      },
+      "extra_all": {
+        "well-matched": 21,
+        "over only": 73,
+        "under only": 22,
+        "both": 28
+      },
+      "extra_any_hit": {
+        "well-matched": 42,
+        "over only": 52,
+        "under only": 37,
+        "both": 13
+      },
+      "gap5": {
+        "well-matched": 12,
+        "over only": 16,
+        "under only": 67,
+        "both": 49
+      },
+      "gap15": {
+        "well-matched": 70,
+        "over only": 61,
+        "under only": 9,
+        "both": 4
+      },
+      "within_1pp": 14
+    },
+    "original": {
+      "cutoff_5pct": {
+        "well-matched": 5,
+        "over only": 9,
+        "under only": 57,
+        "both": 73
+      },
+      "cutoff_10pct": {
+        "well-matched": 8,
+        "over only": 15,
+        "under only": 72,
+        "both": 49
+      },
+      "cutoff_15pct": {
+        "well-matched": 14,
+        "over only": 17,
+        "under only": 77,
+        "both": 36
+      },
+      "cutoff_20pct": {
+        "well-matched": 21,
+        "over only": 19,
+        "under only": 79,
+        "both": 25
+      },
+      "extra_30m": {
+        "well-matched": 6,
+        "over only": 17,
+        "under only": 63,
+        "both": 58
+      },
+      "extra_all": {
+        "well-matched": 2,
+        "over only": 21,
+        "under only": 44,
+        "both": 77
+      },
+      "extra_any_hit": {
+        "well-matched": 8,
+        "over only": 15,
+        "under only": 72,
+        "both": 49
+      },
+      "gap5": {
+        "well-matched": 4,
+        "over only": 6,
+        "under only": 76,
+        "both": 58
+      },
+      "gap15": {
+        "well-matched": 12,
+        "over only": 18,
+        "under only": 68,
+        "both": 46
+      },
+      "within_1pp": 10
+    }
+  },
+  "all": {
+    "scenes": 160,
+    "memberships": 5712,
+    "with_range": 34,
+    "valid_depth_pixels_with_repeats": 15533059036,
+    "crop": {
+      "cutoff_5pct": {
+        "well-matched": 19,
+        "over only": 40,
+        "under only": 52,
+        "both": 49
+      },
+      "cutoff_10pct": {
+        "well-matched": 51,
+        "over only": 55,
+        "under only": 39,
+        "both": 15
+      },
+      "cutoff_15pct": {
+        "well-matched": 84,
+        "over only": 51,
+        "under only": 18,
+        "both": 7
+      },
+      "cutoff_20pct": {
+        "well-matched": 106,
+        "over only": 49,
+        "under only": 5,
+        "both": 0
+      },
+      "extra_30m": {
+        "well-matched": 41,
+        "over only": 65,
+        "under only": 36,
+        "both": 18
+      },
+      "extra_all": {
+        "well-matched": 27,
+        "over only": 79,
+        "under only": 23,
+        "both": 31
+      },
+      "extra_any_hit": {
+        "well-matched": 51,
+        "over only": 55,
+        "under only": 39,
+        "both": 15
+      },
+      "gap5": {
+        "well-matched": 14,
+        "over only": 17,
+        "under only": 76,
+        "both": 53
+      },
+      "gap15": {
+        "well-matched": 81,
+        "over only": 66,
+        "under only": 9,
+        "both": 4
+      },
+      "within_1pp": 15
+    },
+    "original": {
+      "cutoff_5pct": {
+        "well-matched": 5,
+        "over only": 10,
+        "under only": 66,
+        "both": 79
+      },
+      "cutoff_10pct": {
+        "well-matched": 9,
+        "over only": 16,
+        "under only": 82,
+        "both": 53
+      },
+      "cutoff_15pct": {
+        "well-matched": 15,
+        "over only": 18,
+        "under only": 88,
+        "both": 39
+      },
+      "cutoff_20pct": {
+        "well-matched": 22,
+        "over only": 21,
+        "under only": 90,
+        "both": 27
+      },
+      "extra_30m": {
+        "well-matched": 7,
+        "over only": 18,
+        "under only": 72,
+        "both": 63
+      },
+      "extra_all": {
+        "well-matched": 3,
+        "over only": 22,
+        "under only": 50,
+        "both": 85
+      },
+      "extra_any_hit": {
+        "well-matched": 9,
+        "over only": 16,
+        "under only": 82,
+        "both": 53
+      },
+      "gap5": {
+        "well-matched": 4,
+        "over only": 7,
+        "under only": 87,
+        "both": 62
+      },
+      "gap15": {
+        "well-matched": 13,
+        "over only": 19,
+        "under only": 78,
+        "both": 50
+      },
+      "within_1pp": 10
+    }
+  },
+  "historical": {
+    "scenes": 16,
+    "memberships": 553,
+    "with_range": 0,
+    "valid_depth_pixels_with_repeats": 1449140224,
+    "crop": {
+      "cutoff_5pct": {
+        "well-matched": 4,
+        "over only": 4,
+        "under only": 5,
+        "both": 3
+      },
+      "cutoff_10pct": {
+        "well-matched": 9,
+        "over only": 3,
+        "under only": 2,
+        "both": 2
+      },
+      "cutoff_15pct": {
+        "well-matched": 12,
+        "over only": 4,
+        "under only": 0,
+        "both": 0
+      },
+      "cutoff_20pct": {
+        "well-matched": 12,
+        "over only": 4,
+        "under only": 0,
+        "both": 0
+      },
+      "extra_30m": {
+        "well-matched": 8,
+        "over only": 4,
+        "under only": 2,
+        "both": 2
+      },
+      "extra_all": {
+        "well-matched": 6,
+        "over only": 6,
+        "under only": 1,
+        "both": 3
+      },
+      "extra_any_hit": {
+        "well-matched": 9,
+        "over only": 3,
+        "under only": 2,
+        "both": 2
+      },
+      "gap5": {
+        "well-matched": 2,
+        "over only": 1,
+        "under only": 9,
+        "both": 4
+      },
+      "gap15": {
+        "well-matched": 11,
+        "over only": 5,
+        "under only": 0,
+        "both": 0
+      },
+      "within_1pp": 1
+    },
+    "original": {
+      "cutoff_5pct": {
+        "well-matched": 0,
+        "over only": 1,
+        "under only": 9,
+        "both": 6
+      },
+      "cutoff_10pct": {
+        "well-matched": 1,
+        "over only": 1,
+        "under only": 10,
+        "both": 4
+      },
+      "cutoff_15pct": {
+        "well-matched": 1,
+        "over only": 1,
+        "under only": 11,
+        "both": 3
+      },
+      "cutoff_20pct": {
+        "well-matched": 1,
+        "over only": 2,
+        "under only": 11,
+        "both": 2
+      },
+      "extra_30m": {
+        "well-matched": 1,
+        "over only": 1,
+        "under only": 9,
+        "both": 5
+      },
+      "extra_all": {
+        "well-matched": 1,
+        "over only": 1,
+        "under only": 6,
+        "both": 8
+      },
+      "extra_any_hit": {
+        "well-matched": 1,
+        "over only": 1,
+        "under only": 10,
+        "both": 4
+      },
+      "gap5": {
+        "well-matched": 0,
+        "over only": 1,
+        "under only": 11,
+        "both": 4
+      },
+      "gap15": {
+        "well-matched": 1,
+        "over only": 1,
+        "under only": 10,
+        "both": 4
+      },
+      "within_1pp": 0
+    }
+  },
+  "current_train": {
+    "scenes": 135,
+    "memberships": 4909,
+    "with_range": 34,
+    "valid_depth_pixels_with_repeats": 13454209183,
+    "crop": {
+      "cutoff_5pct": {
+        "well-matched": 13,
+        "over only": 31,
+        "under only": 47,
+        "both": 44
+      },
+      "cutoff_10pct": {
+        "well-matched": 40,
+        "over only": 45,
+        "under only": 37,
+        "both": 13
+      },
+      "cutoff_15pct": {
+        "well-matched": 68,
+        "over only": 42,
+        "under only": 18,
+        "both": 7
+      },
+      "cutoff_20pct": {
+        "well-matched": 89,
+        "over only": 41,
+        "under only": 5,
+        "both": 0
+      },
+      "extra_30m": {
+        "well-matched": 31,
+        "over only": 54,
+        "under only": 34,
+        "both": 16
+      },
+      "extra_all": {
+        "well-matched": 20,
+        "over only": 65,
+        "under only": 22,
+        "both": 28
+      },
+      "extra_any_hit": {
+        "well-matched": 40,
+        "over only": 45,
+        "under only": 37,
+        "both": 13
+      },
+      "gap5": {
+        "well-matched": 10,
+        "over only": 13,
+        "under only": 67,
+        "both": 45
+      },
+      "gap15": {
+        "well-matched": 68,
+        "over only": 54,
+        "under only": 9,
+        "both": 4
+      },
+      "within_1pp": 14
+    },
+    "original": {
+      "cutoff_5pct": {
+        "well-matched": 3,
+        "over only": 8,
+        "under only": 57,
+        "both": 67
+      },
+      "cutoff_10pct": {
+        "well-matched": 6,
+        "over only": 13,
+        "under only": 72,
+        "both": 44
+      },
+      "cutoff_15pct": {
+        "well-matched": 12,
+        "over only": 14,
+        "under only": 75,
+        "both": 34
+      },
+      "cutoff_20pct": {
+        "well-matched": 18,
+        "over only": 17,
+        "under only": 77,
+        "both": 23
+      },
+      "extra_30m": {
+        "well-matched": 4,
+        "over only": 15,
+        "under only": 63,
+        "both": 53
+      },
+      "extra_all": {
+        "well-matched": 1,
+        "over only": 18,
+        "under only": 44,
+        "both": 72
+      },
+      "extra_any_hit": {
+        "well-matched": 6,
+        "over only": 13,
+        "under only": 72,
+        "both": 44
+      },
+      "gap5": {
+        "well-matched": 2,
+        "over only": 5,
+        "under only": 76,
+        "both": 52
+      },
+      "gap15": {
+        "well-matched": 10,
+        "over only": 16,
+        "under only": 68,
+        "both": 41
+      },
+      "within_1pp": 10
+    }
+  },
+  "current_test": {
+    "scenes": 9,
+    "memberships": 250,
+    "with_range": 0,
+    "valid_depth_pixels_with_repeats": 629709629,
+    "crop": {
+      "cutoff_5pct": {
+        "well-matched": 2,
+        "over only": 5,
+        "under only": 0,
+        "both": 2
+      },
+      "cutoff_10pct": {
+        "well-matched": 2,
+        "over only": 7,
+        "under only": 0,
+        "both": 0
+      },
+      "cutoff_15pct": {
+        "well-matched": 4,
+        "over only": 5,
+        "under only": 0,
+        "both": 0
+      },
+      "cutoff_20pct": {
+        "well-matched": 5,
+        "over only": 4,
+        "under only": 0,
+        "both": 0
+      },
+      "extra_30m": {
+        "well-matched": 2,
+        "over only": 7,
+        "under only": 0,
+        "both": 0
+      },
+      "extra_all": {
+        "well-matched": 1,
+        "over only": 8,
+        "under only": 0,
+        "both": 0
+      },
+      "extra_any_hit": {
+        "well-matched": 2,
+        "over only": 7,
+        "under only": 0,
+        "both": 0
+      },
+      "gap5": {
+        "well-matched": 2,
+        "over only": 3,
+        "under only": 0,
+        "both": 4
+      },
+      "gap15": {
+        "well-matched": 2,
+        "over only": 7,
+        "under only": 0,
+        "both": 0
+      },
+      "within_1pp": 0
+    },
+    "original": {
+      "cutoff_5pct": {
+        "well-matched": 2,
+        "over only": 1,
+        "under only": 0,
+        "both": 6
+      },
+      "cutoff_10pct": {
+        "well-matched": 2,
+        "over only": 2,
+        "under only": 0,
+        "both": 5
+      },
+      "cutoff_15pct": {
+        "well-matched": 2,
+        "over only": 3,
+        "under only": 2,
+        "both": 2
+      },
+      "cutoff_20pct": {
+        "well-matched": 3,
+        "over only": 2,
+        "under only": 2,
+        "both": 2
+      },
+      "extra_30m": {
+        "well-matched": 2,
+        "over only": 2,
+        "under only": 0,
+        "both": 5
+      },
+      "extra_all": {
+        "well-matched": 1,
+        "over only": 3,
+        "under only": 0,
+        "both": 5
+      },
+      "extra_any_hit": {
+        "well-matched": 2,
+        "over only": 2,
+        "under only": 0,
+        "both": 5
+      },
+      "gap5": {
+        "well-matched": 2,
+        "over only": 1,
+        "under only": 0,
+        "both": 6
+      },
+      "gap15": {
+        "well-matched": 2,
+        "over only": 2,
+        "under only": 0,
+        "both": 5
+      },
+      "within_1pp": 0
+    }
+  }
+}
