@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Street View · Mesh extensions · GTAGeo</title>
+    <style>
+      :root {
+        --paper: #f8f9f5;
+        --ink: #182421;
+        --muted: #586660;
+        --rule: #dbe0da;
+        --accent: #086752;
+        --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: var(--paper);
+        color: var(--ink);
+        margin: 0;
+        font:
+          14px/1.45 "Avenir Next",
+          "Helvetica Neue",
+          Arial,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input,
+      select,
+      a {
+        font: inherit;
+        color: inherit;
+        touch-action: manipulation;
+      }
+      button,
+      a,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button {
+        background: none;
+        border: 0;
+        padding: 0;
+      }
+      a {
+        text-underline-offset: 4px;
+      }
+      *:focus-visible {
+        outline: 3px solid #2891eb;
+        outline-offset: 2px;
+      }
+      h1,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(27px, 3vw, 40px);
+        line-height: 1.2;
+        font-weight: 600;
+        letter-spacing: -1.5px;
+      }
+      header,
+      .flex,
+      nav,
+      .brand,
+      .filter,
+      .slice,
+      .controls,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      header,
+      .flex,
+      .controls,
+      footer {
+        justify-content: space-between;
+      }
+      header {
+        background: #fff;
+        border-bottom: 1px solid var(--rule);
+        padding: 16px max(4%, (100% - 1320px)/2);
+      }
+      .brand {
+        font-size: 17px;
+        letter-spacing: -0.45px;
+        gap: 10px;
+      }
+      .brand span {
+        font-size: 15px;
+        color: var(--muted);
+        padding-left: 13px;
+        border-left: 1px solid var(--rule);
+      }
+      .brand svg {
+        width: 27px;
+        stroke: var(--accent);
+        stroke-width: 1.45;
+        fill: none;
+        stroke-linejoin: round;
+      }
+      nav,
+      footer {
+        font-size: 13px;
+      }
+      nav a:hover,
+      footer a:hover {
+        color: var(--accent);
+      }
+      main {
+        width: min(92%, 1320px);
+        margin: 36px auto 42px;
+      }
+      .intro {
+        align-items: flex-end;
+        margin-bottom: 25px;
+      }
+      .intro p {
+        color: var(--muted);
+        margin-top: 8px;
+      }
+      .slice {
+        background: #e5eae4;
+        gap: 0;
+        padding: 4px;
+        border-radius: 9px;
+        font-size: 13px;
+        flex-shrink: 0;
+      }
+      .slice button {
+        padding: 7px 13px;
+        color: var(--muted);
+        border-radius: 6px;
+        font-weight: 550;
+      }
+      .slice button[aria-pressed="true"] {
+        background: #fff;
+        color: var(--ink);
+        box-shadow: 0 1px 3px #172f231c;
+      }
+      .slice small {
+        font: 11px var(--mono);
+        padding-left: 6px;
+        color: var(--muted);
+      }
+      #metrics {
+        background: #142f2a;
+        color: white;
+        display: grid;
+        grid-template-columns: 1.12fr 1fr 1fr 1fr;
+        border-radius: 12px;
+        padding: 24px 0;
+        margin: 18px 0 12px;
+      }
+      .metric {
+        padding: 0 8%;
+        border-left: 1px solid #ffffff26;
+      }
+      .metric:first-child {
+        border: 0;
+      }
+      .metric b {
+        display: block;
+        font-weight: 550;
+        letter-spacing: -1.2px;
+        font-size: clamp(24px, 2.2vw, 32px);
+        line-height: 1.2;
+        margin: 6px 0;
+        white-space: nowrap;
+      }
+      .metric em {
+        color: #77edc3;
+        font-style: normal;
+      }
+      .metric small {
+        font-size: 12px;
+        color: #bdd1c8;
+      }
+      .metric i {
+        font-weight: 400;
+        font-style: normal;
+        color: #fbc289;
+      }
+      .note {
+        color: var(--muted);
+        font-size: 13px;
+        margin: 0 0 25px;
+      }
+      summary {
+        color: var(--accent);
+        font-weight: 550;
+      }
+      details p {
+        max-width: 950px;
+        margin-top: 8px;
+      }
+      .controls {
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .filter {
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      .filter input,
+      .filter select {
+        background: white;
+        border: 1px solid #ccd5cd;
+        border-radius: 7px;
+        padding: 9px 11px;
+        height: 39px;
+        font-size: 13px;
+      }
+      .filter input {
+        width: 245px;
+      }
+      .filter select {
+        padding-right: 5px;
+      }
+      .filter label {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .list {
+        border: 1px solid var(--rule);
+        border-radius: 10px;
+        overflow: clip;
+        background: white;
+      }
+      .row {
+        display: grid;
+        align-items: center;
+        grid-template-columns: minmax(245px, 2.5fr) 1.25fr minmax(
+            152px,
+            1.4fr
+          ) 1fr 0.9fr 1fr 15px;
+        gap: 2.2%;
+        width: 100%;
+        text-align: left;
+        padding: 15px 20px;
+        border-top: 1px solid var(--rule);
+      }
+      .head {
+        padding-block: 11px;
+        background: #eff2ed;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--muted);
+        border: 0;
+        position: sticky;
+        top: 0;
+        z-index: 1;
+      }
+      button.row:hover,
+      button.row:focus-visible {
+        background: #f0faf4;
+        outline-offset: -3px;
+      }
+      .scene {
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        min-width: 0;
+      }
+      .scene svg {
+        width: 55px;
+        flex-shrink: 0;
+        color: var(--accent);
+        background: #f0f5ef;
+        border-radius: 6px;
+      }
+      .scene strong {
+        font-weight: 600;
+        font-size: 15px;
+        letter-spacing: -0.22px;
+        line-height: 1.3;
+        display: block;
+      }
+      .row small {
+        display: block;
+        color: var(--muted);
+        margin-top: 4px;
+        font-size: 12px;
+      }
+      .scene small {
+        font: 11px var(--mono);
+      }
+      .bar {
+        display: block;
+        border-radius: 2px;
+        margin: 6px 0 2px;
+        height: 6px;
+        background: #eef0ec;
+        overflow: hidden;
+      }
+      .bar i {
+        background: #169574;
+        display: block;
+        height: 100%;
+      }
+      .bar i i {
+        background: #96a8b3;
+      }
+      .gain {
+        font-weight: 600;
+        color: var(--accent);
+      }
+      .warning {
+        color: #a14b15;
+      }
+      .arrow {
+        font-size: 22px;
+        color: var(--accent);
+      }
+      .both {
+        color: #773f83;
+      }
+      .aux {
+        display: none;
+      }
+      .blank {
+        text-align: center;
+        padding: 45px;
+        color: var(--muted);
+      }
+      footer {
+        color: var(--muted);
+        margin-top: 18px;
+        flex-wrap: wrap;
+      }
+      dialog {
+        background: var(--paper);
+        padding: 0;
+        border: 0;
+        width: 100%;
+        height: 100%;
+        max-width: 100%;
+        max-height: 100%;
+        margin: 0;
+        color: inherit;
+      }
+      dialog[open] {
+        display: flex;
+        flex-direction: column;
+      }
+      body:has(dialog[open]) {
+        overflow: hidden;
+      }
+      dialog .flex {
+        background: #142f2a;
+        color: white;
+        padding: 10px 22px;
+        font-size: 13px;
+        gap: 8px;
+      }
+      dialog button {
+        padding: 4px 9px;
+        border: 1px solid #759189;
+        border-radius: 6px;
+      }
+      dialog button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
+      dialog nav {
+        gap: 8px;
+      }
+      #viewer {
+        width: 100%;
+        flex: 1;
+        border: none;
+      }
+      #position {
+        font: 12px var(--mono);
+        color: #d3e6df;
+      }
+      @media (max-width: 1120px) {
+        .intro {
+          flex-direction: column;
+          align-items: flex-start;
+        }
+        .row {
+          padding: 14px;
+          gap: 14px;
+          grid-template-columns: minmax(170px, 2.1fr) 1fr minmax(
+              123px,
+              1.3fr
+            ) 1fr 1fr 1fr 12px;
+        }
+        .scene svg {
+          display: none;
+        }
+        .metric {
+          padding: 0 6%;
+        }
+        .scene strong {
+          font-size: 14px;
+        }
+      }
+      @media (max-width: 870px) {
+        #metrics {
+          grid-template-columns: 1fr 1fr;
+          row-gap: 22px;
+        }
+        .metric:nth-child(3) {
+          border: 0;
+        }
+        .head,
+        .arrow,
+        .brand span {
+          display: none;
+        }
+        .row {
+          grid-template-columns: 1fr 1fr;
+          gap: 13px;
+          padding: 18px 14px;
+          font-size: 13px;
+        }
+        .row:nth-child(2) {
+          border: 0;
+        }
+        .aux {
+          display: block;
+          color: var(--muted);
+          font-size: 11px;
+        }
+        .scene {
+          grid-column: 1/3;
+        }
+        .scene svg {
+          display: block;
+        }
+        .scene strong {
+          font-size: 16px;
+        }
+        .scene:after {
+          content: "›";
+          font-size: 22px;
+          margin-left: auto;
+          color: var(--accent);
+        }
+        .classify {
+          grid-column: 1/3;
+          display: flex;
+          gap: 10px;
+          align-items: baseline;
+        }
+        .row small {
+          margin-top: 2px;
+        }
+        .filter {
+          width: 100%;
+        }
+        .filter input {
+          width: 100%;
+        }
+        .filter label {
+          display: none;
+        }
+        .filter select {
+          flex: 1;
+          min-width: 0;
+        }
+        main {
+          margin-top: 24px;
+        }
+        .filter select:last-child {
+          flex: 1.5;
+        }
+      }
+      @media (max-width: 530px) {
+        .metric b {
+          font-size: 20px;
+          letter-spacing: -0.6px;
+        }
+        .metric small {
+          font-size: 11px;
+        }
+        .metric {
+          font-size: 12px;
+        }
+        .slice button {
+          padding: 7px 9px;
+        }
+        .brand {
+          font-size: 15px;
+        }
+        nav {
+          gap: 10px;
+          font-size: 12px;
+        }
+        dialog .flex {
+          padding: 9px;
+        }
+        #position {
+          font-size: 10px;
+        }
+        dialog nav a {
+          display: none;
+        }
+        header {
+          gap: 6px;
+        }
+        .slice {
+          width: 100%;
+          justify-content: space-around;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 28 28" aria-hidden="true">
+          <path
+            d="M14 2 26 9 14 16 2 9Z M2 9v11l12 6 12-6V9M14 16v10M8 6l12 7v10M8 23V13l12-7"
+          /></svg
+        ><b>GTAGeo</b><span>Street View</span>
+      </div>
+      <nav>
+        <a href="results.csv" download>Results CSV</a
+        ><a href="meshes.zip" download>All meshes ↓</a>
+      </nav>
+    </header>
+    <main>
+      <div class="flex intro">
+        <div>
+          <h1>Mesh extensions</h1>
+          <p id="intro"></p>
+        </div>
+        <div
+          class="slice"
+          id="cohorts"
+          role="group"
+          aria-label="Scene group"
+        ></div>
+      </div>
+      <div id="metrics" aria-live="polite"></div>
+      <details class="note">
+        <summary>How to read these measurements</summary>
+        <p>
+          Choose a row to compare the original crop, extension and additions in
+          3D. The original “Over only” and “Both” scenes have at least 10% of
+          nearby occupied cells more than 5 m outside the old horizontal hull.
+          “Both” also has at least 10% of the original mesh area more than 10 m
+          from any sample confirmed by depth. Extending the crop addresses the
+          first issue.
+        </p>
+        <p>
+          First-hit agreement measures how often the first surface matches
+          recorded depth within 25 cm or 1% of axial depth, whichever is larger.
+          Lost matches were correct before the extension. Newly too close counts
+          rays that now hit geometry in front of their recorded depth, including
+          lost matches. The range switch changes the ray metrics only.
+        </p>
+        <p>
+          The study counts 1 m cells with at least four recorded hits and at
+          least one within 20 m. Exterior recovery requires a majority of
+          correct first hits across all ranges in each exterior cell. Totals use
+          the selected rows and weight each ray or cell equally. A station can
+          occur in multiple scenes. These measurements use the captures that
+          informed construction. Test scenes are diagnostic, and historical
+          scenes are outside the current release selection.
+        </p>
+      </details>
+      <div class="controls">
+        <div class="filter">
+          <input
+            id="query"
+            type="search"
+            placeholder="Search roads or scene IDs"
+            aria-label="Search roads or scene IDs"
+          />
+          <select id="category" aria-label="Original classification">
+            <option value="">All classes</option>
+            <option>Over only</option>
+            <option>Both</option>
+          </select>
+          <label for="sort">Sort by</label>
+          <select id="sort" aria-label="Sort by">
+            <option value="recovery">Lowest recovery</option>
+            <option value="extra">Most outside crop</option>
+            <option value="delta">Largest gain</option>
+            <option value="loss">Most lost matches</option>
+            <option value="foreground">Highest too-close rate</option>
+            <option value="road">Road name</option>
+          </select>
+        </div>
+        <div class="slice" id="ranges" role="group" aria-label="Ray range">
+          <button data-id="nearby">Within 20 m</button
+          ><button data-id="all">All ranges</button>
+        </div>
+      </div>
+      <div class="list">
+        <div class="row head">
+          <span id="count">Scene</span><span>Original crop</span
+          ><span>First-hit agreement</span><span>Exterior recovery</span
+          ><span>Lost matches</span><span>Newly too close</span><span></span>
+        </div>
+        <div id="rows"></div>
+      </div>
+      <footer>
+        <span>GTAGeo · Captured depth · 20261211-v1</span
+        ><a href="GLB-SHA256SUMS" download>GLB checksums</a>
+      </footer>
+    </main>
+    <dialog id="detail" aria-label="3D comparison">
+      <div class="flex">
+        <button id="back">← Scenes</button><span id="position"></span>
+        <nav>
+          <a id="direct" target="_blank" rel="noopener">Open separately ↗</a
+          ><button id="prev" aria-label="Previous scene">←</button
+          ><button id="next" aria-label="Next scene">→</button>
+        </nav>
+      </div>
+      <iframe id="viewer" title="Mesh comparison"></iframe>
+    </dialog>
+    <script>
+      const scenes = /*SCENES*/;
+      const $ = (id) => document.getElementById(id),
+        int = (n) => n.toLocaleString("en-US"),
+        pct = (f) => (100 * f).toFixed(1) + "%";
+      const lossPct = (f) =>
+        f > 0 && f < 0.00001 ? "&lt;0.001%" : (100 * f).toFixed(3) + "%";
+      const groups = { train: "Train", test: "Test", historical: "Historical" };
+      let cohort = "train",
+        range = "nearby",
+        subset = [],
+        current;
+      const rays = (s) => s.totals[range],
+        cells = (s) => s.totals.extra_cells;
+      const by = {
+        recovery: (s) => cells(s).gained / cells(s).n,
+        extra: (s) => -s.extra,
+        delta: (s) => (rays(s).before - rays(s).after) / rays(s).n,
+        loss: (s) => -rays(s).lost,
+        foreground: (s) => -rays(s).new_foreground / rays(s).n,
+      };
+      function trace(s) {
+        const x = s.cameras.map((p) => p[0]),
+          y = s.cameras.map((p) => p[2]);
+        const cx = (Math.min(...x) + Math.max(...x)) / 2,
+          cy = (Math.min(...y) + Math.max(...y)) / 2;
+        const scale = Math.min(
+          44 / (Math.max(...x) - Math.min(...x) || 1),
+          34 / (Math.max(...y) - Math.min(...y) || 1),
+        );
+        const dots = x.map(
+          (a, i) =>
+            '<circle cx="' +
+            (27.5 + (a - cx) * scale).toFixed(1) +
+            '" cy="' +
+            (22 + (y[i] - cy) * scale).toFixed(1) +
+            '" r="1.5"/>',
+        );
+        return (
+          '<svg viewBox="0 0 55 44" fill="currentColor" aria-hidden="true">' +
+          dots.join("") +
+          "</svg>"
+        );
+      }
+      function stat(label, value, caption) {
+        return (
+          '<div class="metric">' +
+          label +
+          "<b>" +
+          value +
+          "</b><small>" +
+          caption +
+          "</small></div>"
+        );
+      }
+      function update() {
+        for (const b of document.querySelectorAll(".slice button"))
+          b.setAttribute(
+            "aria-pressed",
+            String([cohort, range].includes(b.dataset.id)),
+          );
+        const q = $("query").value.trim().toLowerCase(),
+          cat = $("category").value,
+          sort = by[$("sort").value];
+        subset = scenes.filter(
+          (s) =>
+            s.cohort === cohort &&
+            (!cat || cat === s.label) &&
+            (s.name + " " + s.key).toLowerCase().includes(q),
+        );
+        subset.sort((a, b) =>
+          sort ? sort(a) - sort(b) : a.name.localeCompare(b.name),
+        );
+        const count = subset.length;
+        $("count").textContent = "Scene · " + count;
+        const sum = (key, get = rays) =>
+          subset.reduce((n, s) => n + get(s)[key], 0);
+        const n = sum("n"),
+          a = sum("before"),
+          b = sum("after"),
+          ext = sum("n", cells),
+          ok = sum("gained", cells);
+        $("metrics").innerHTML = count
+          ? stat(
+              "First-hit agreement",
+              pct(a / n) + " → <em>" + pct(b / n) + "</em>",
+              int(n) + " valid rays",
+            ) +
+            stat(
+              "Exterior recovery",
+              pct(ok / ext),
+              int(ok) + " of " + int(ext) + " cells",
+            ) +
+            stat(
+              "Lost matches",
+              int(sum("lost")),
+              lossPct(sum("lost") / n) + " of valid rays",
+            ) +
+            stat(
+              "Newly too close",
+              "<i>" + pct(sum("new_foreground") / n) + "</i>",
+              int(sum("new_foreground")) + " rays",
+            )
+          : stat("No matches", "0 scenes", "Change your search or filters");
+        $("rows").replaceChildren();
+        for (const s of subset) {
+          const m = rays(s),
+            c = cells(s),
+            el = document.createElement("button");
+          el.className = "row";
+          el.innerHTML =
+            '<span class="scene">' +
+            trace(s) +
+            "<span><strong></strong><small>" +
+            s.key +
+            " · " +
+            s.cameras.length +
+            " views</small></span></span>" +
+            '<span class="classify"><span class="' +
+            (s.label === "Both" ? "both" : "") +
+            '">' +
+            s.label +
+            "</span><small>" +
+            pct(s.extra) +
+            " outside · " +
+            pct(s.gap) +
+            "&nbsp;gap</small></span>" +
+            '<span><span class="aux">First-hit agreement</span>' +
+            pct(m.before / m.n) +
+            ' → <span class="gain">' +
+            pct(m.after / m.n) +
+            '</span><span class="bar"><i style="width:' +
+            (m.after / m.n) * 100 +
+            '%"><i style="width:' +
+            (m.before / m.after) * 100 +
+            '%"></i></i></span></span>' +
+            '<span><span class="aux">Exterior recovery</span>' +
+            pct(c.gained / c.n) +
+            "<small>" +
+            int(c.gained) +
+            " / " +
+            int(c.n) +
+            "</small></span>" +
+            '<span><span class="aux">Lost matches</span>' +
+            int(m.lost) +
+            "<small>" +
+            lossPct(m.lost / m.n) +
+            " of rays</small></span>" +
+            '<span><span class="aux">Newly too close</span><span class="warning">' +
+            pct(m.new_foreground / m.n) +
+            "</span><small>" +
+            int(m.new_foreground) +
+            ' rays</small></span><span class="arrow">›</span>';
+          el.querySelector("strong").textContent = s.name;
+          el.onclick = () => openScene(subset.indexOf(s));
+          $("rows").append(el);
+        }
+        if (!count)
+          $("rows").innerHTML =
+            '<div class="blank">No scenes match the selected filters.</div>';
+      }
+      function openScene(i) {
+        const s = subset[i];
+        current = i;
+        $("position").textContent =
+          groups[cohort] + " · " + (i + 1) + " / " + subset.length;
+        $("next").disabled = i === subset.length - 1;
+        $("prev").disabled = !i;
+        $("direct").href = $("viewer").src =
+          "scenes/" + s.key + ".html?range=" + range;
+        if (!$("detail").open) $("detail").showModal();
+      }
+      $("prev").onclick = () => openScene(current - 1);
+      $("next").onclick = () => openScene(current + 1);
+      $("back").onclick = () => $("detail").close();
+      $("detail").onclose = () => ($("viewer").src = "about:blank");
+      $("intro").textContent =
+        scenes.filter((s) => s.eligible).length +
+        " current scenes and " +
+        scenes.filter((s) => !s.eligible).length +
+        " historical scenes. Select a scene to inspect the mesh in 3D.";
+      for (const [key, label] of Object.entries(groups)) {
+        const b = document.createElement("button");
+        b.dataset.id = key;
+        b.innerHTML =
+          label +
+          " <small>" +
+          scenes.filter((s) => s.cohort === key).length +
+          "</small>";
+        b.onclick = () => {
+          cohort = key;
+          update();
+        };
+        $("cohorts").append(b);
+      }
+      for (const b of $("ranges").children)
+        b.onclick = () => {
+          range = b.dataset.id;
+          update();
+        };
+      for (const id of ["query", "category", "sort"]) $(id).oninput = update;
+      update();
+    </script>
+  </body>
+</html>

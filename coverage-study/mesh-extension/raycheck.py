@@ -68,6 +68,7 @@ class Surface:
                 mask = self.alpha[data], cut
             self.names.append(name)
             self.groups.append((xyz, idx, uv, mask, TriangleMesh(self.scene, xyz, idx)))
+        self.masked = np.array([g[3] is not None for g in self.groups] + [False])
         self.pending = 0
 
     def cast(self, eye, rays, labels=None):
@@ -76,7 +77,7 @@ class Surface:
         result = np.full(len(rays), np.inf, "f")
         ids = np.arange(len(rays))
         start = np.zeros(len(rays), "f")
-        for _ in range(64):
+        for _ in range(4096):
             if not len(ids):
                 break
             dirs = rays[ids]
@@ -86,11 +87,16 @@ class Surface:
             depth = start[ids] + hit["tfar"]
             valid = (hit["geomID"] >= 0) & (depth <= 82)
             retry = np.zeros(len(valid), bool)
-            for group in np.unique(hit["geomID"][valid]):
+            # Partition just the alpha-tested hits, avoiding a full image scan per plant.
+            masked = np.flatnonzero(valid & self.masked[hit["geomID"]])
+            bins = hit["geomID"][masked]
+            order = np.argsort(bins, kind="stable")
+            groups, counts = np.unique(bins, return_counts=True)
+            cursor = 0
+            for group, count in zip(groups, counts):
                 _, idx, uv, mask, _handle = self.groups[group]
-                if mask is None:
-                    continue
-                use = np.flatnonzero(valid & (hit["geomID"] == group))
+                use = masked[order[cursor : cursor + count]]
+                cursor += count
                 a, b, c = uv[idx[hit["primID"][use]]].transpose(1, 0, 2)
                 u, v = hit["u"][use, None], hit["v"][use, None]
                 alpha, cutoff = mask

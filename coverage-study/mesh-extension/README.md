@@ -1,5 +1,7 @@
 # GTAGeo mesh extension · prototype 01
 
+**[Full 70-scene expansion](BATCH.md)** · [Scene measurements](batch-results/results.csv)
+
 [Open the standalone comparison](compare.html) · [Download the four GLBs](meshes.zip) · [Verify file hashes](GLB-SHA256SUMS)
 
 The four scenes come from the Inspector screenshots. The variant preserves the original captured-depth convex hull and adds local geometry from the wider map. All outputs are separate from the published Inspector, Explorer mesh and camera data. The browser needs WebGL 2 and JavaScript with gzip stream support. Only the links to the original Inspector need the G14W network.

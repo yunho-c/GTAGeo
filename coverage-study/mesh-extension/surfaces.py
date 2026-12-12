@@ -15,6 +15,12 @@ from raycheck import (
     np,
 )
 from scipy.spatial import cKDTree
+from measure_scenes import gta
+import ctypes as ct
+
+_separation = ct.CDLL(str(HERE / "extension.so")).separation
+_separation.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_void_p, ct.c_size_t]
+_separation.restype = ct.c_double
 
 
 def check(key):
@@ -28,12 +34,13 @@ def check(key):
             continue
         tri = e.world(v).astype(float)[f]
         # At least one hull plane must separate all three vertices, allowing float32 storage.
-        for i in range(0, len(tri), 1024):
-            p = tri[i : i + 1024]
-            d = (p.reshape(-1, 3) @ crop.planes[:, :3].T + crop.planes[:, 3]).reshape(
-                len(p), 3, -1
-            )
-            min_separation = min(min_separation, d.min(1).max(1).min())
+        tri = np.ascontiguousarray(tri, dtype="d")
+        min_separation = min(
+            min_separation,
+            _separation(
+                tri.ctypes.data, len(tri), crop.planes.ctypes.data, len(crop.planes)
+            ),
+        )
         if rec["added_tiles"][name] != "plants":
             assert uv is None
             solid.append(tri)
@@ -67,10 +74,14 @@ def check(key):
                 ok &= good[y, x]
             seen[ids[ok]] = True
         votes += seen
-    with np.load(capture.WORK / "scores" / (key + ".npz")) as samples:
-        original = samples["xyz"][samples["votes"] > 0]
-        cams = samples["cams"]
-        assert np.allclose(cams, [[r["e"], r["n"], r["camera_height"]] for r in rows])
+    # The study only persisted display caches for four scenes. Use the checked source.
+    path = owner(key) / "samples" / (key + ".npz")
+    if not path.is_file():
+        path = capture.BASE / "full/samples" / (key + ".npz")
+    assert capture.digest(path.read_bytes()) == score["sample_sha256"]
+    with np.load(path) as samples:
+        original = gta(samples["inspector_xyz_m"]).astype("f4")[samples["base"] > 0]
+    cams = np.array([[r["e"], r["n"], r["camera_height"]] for r in rows])
     closest = cKDTree(np.concatenate((original, points[votes > 0]))).query(points)[0]
     out = dict(
         key=key,

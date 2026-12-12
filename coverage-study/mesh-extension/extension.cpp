@@ -205,3 +205,30 @@ size_t extend(const float *xyz, const float *uv, const int32_t *ids, size_t n,
   return c.out.size() / 15;
 }
 }
+
+// Minimum over all triangles of the best separating plane margin for each.
+// Use constant working storage even for scenes with thousands of hull planes.
+extern "C" double separation(const double *tri, size_t count,
+                             const double *planes, size_t n) {
+  double least = INFINITY;
+  for (size_t i = 0; i < count; ++i, tri += 9) {
+    double best = -INFINITY;
+    for (size_t j = 0; j < n; ++j) {
+      const auto *p = planes + 4 * j;
+      auto distance = [p](const double *v) {
+        return p[0] * v[0] + p[1] * v[1] + p[2] * v[2] + p[3];
+      };
+      const double a = distance(tri);
+      if (a <= best)
+        continue;
+      const double b = distance(tri + 3);
+      if (b <= best)
+        continue;
+      best = std::max(best, std::min({a, b, distance(tri + 6)}));
+      if (best >= least)
+        break;
+    }
+    least = std::min(least, best);
+  }
+  return least;
+}

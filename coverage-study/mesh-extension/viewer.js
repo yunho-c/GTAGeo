@@ -38,6 +38,22 @@ const presets = {
   "20190126_132037": [75, [23.527, 124.923, 436.172], 1],
 };
 function inspector(s) {
+  if (!presets[s.key]) {
+    const url = new URL("http://g14w:8771/inspector/");
+    url.search = new URLSearchParams({
+      scene: s.scene,
+      reconstruction:
+        s.captured === false ? "mapanything-depth" : "captured-depth",
+    });
+    url.hash = new URLSearchParams({
+      layer: "mesh",
+      meshSource: "capture-hull",
+      rigs: "1",
+      comparison: "split",
+      pano: s.stations[0],
+    });
+    return url.href;
+  }
   const [fov, position, n] = presets[s.key],
     heading = s.pose[0],
     pitch = -s.pose[1];
@@ -139,13 +155,15 @@ function agreement() {
     pct(m.before, m.n) +
     "</strong><span>→</span><strong>" +
     pct(m.after, m.n) +
-    "</strong><small>+" +
+    "</strong><small>" +
+    (m.after >= m.before ? "+" : "") +
     (((m.after - m.before) * 100) / m.n).toFixed(1) +
     " pp</small></div>" +
     '<div class="rail"><i style="width:' +
-    pct(m.before, m.n) +
+    pct(Math.min(m.after, m.before), m.n) +
     '"></i><i class="new" style="width:' +
-    pct(m.after - m.before, m.n) +
+    pct(Math.abs(m.after - m.before), m.n) +
+    (m.before > m.after ? ";background:#c15e2b" : "") +
     '"></i></div>' +
     '<p class="caption">Original → extended · ' +
     num(m.n) +
@@ -168,7 +186,11 @@ function panel() {
     '<div class="line"><span class="micro">' +
     s.key +
     " · " +
-    (s.split === "test" ? "Test · diagnostic" : "Train") +
+    (s.eligible === false
+      ? "Historical"
+      : s.split === "test"
+        ? "Test · diagnostic"
+        : "Train") +
     '</span><span class="pill">' +
     s.label +
     "</span></div><h2>" +
@@ -192,7 +214,12 @@ function panel() {
     " exterior cells recovered. " +
     num(s.missed.length) +
     ' still lack a majority of correct hits.</p><p class="note">' +
-    notes[s.key] +
+    (notes[s.key] ??
+      (s.captured === false
+        ? "Inspector offers MapAnything for this scene. This audit uses archived capture depths."
+        : s.label === "Both"
+          ? "This crop also has under-covered surfaces. The extension leaves the camera positions unchanged."
+          : "Switch to Original crop and turn on Gaps to locate the exterior cells. Then compare with Extended.")) +
     "</p>";
   const source = s.totals.added_first_hit;
   $("geometry").innerHTML =
@@ -227,6 +254,9 @@ function panel() {
     '<p class="caption">Based on 50,000 area-weighted samples of added solids. Counts by layer use the first new surface hit, over all ranges.</p></details>';
   $("near").checked = true;
   document.querySelector("aside").scrollTop = 0;
+}
+if (new URLSearchParams(location.search).get("range") === "all") {
+  $("range").value = "all";
 }
 $("range").onchange = agreement;
 $("about").onclick = () => $("method").showModal();
@@ -329,7 +359,7 @@ async function upload(data, token) {
   const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 20, n)));
   const offset = (i) => 28 + n + doc.bufferViews[i].byteOffset;
   const images = await Promise.all(
-    doc.images.map((image) => {
+    (doc.images || []).map((image) => {
       const bytes = new Uint8Array(
         data,
         offset(image.bufferView),
@@ -344,6 +374,22 @@ async function upload(data, token) {
   if (token !== sceneNo) {
     images.forEach((i) => i.close());
     return;
+  }
+  if (!images.length) {
+    const t = gl.createTexture();
+    textures.push(t);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      1,
+      1,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      new Uint8Array([255, 255, 255, 255]),
+    );
   }
   images.forEach((img) => {
     const t = gl.createTexture();
@@ -413,6 +459,7 @@ async function loadScene(i) {
   const token = ++sceneNo;
   release();
   current = scenes[i];
+  $("pose").style.display = presets[current.key] ? "" : "none";
   mode = "both";
   document
     .querySelectorAll(".scene")
@@ -519,7 +566,7 @@ function draw() {
   }
   const [r, u, v] = axes(),
     match = poseEnabled();
-  const [fov, eye, active] = presets[current.key];
+  const [fov, eye, active] = presets[current.key] || [75, center, 0];
   const height = Math.min(H - (W < 600 ? 138 : 174), ((W - 24) * 937) / 678),
     width = (height * 678) / 937;
   const focal = width / (2 * Math.tan((fov * Math.PI) / 360));
