@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Street View meshes · GTAGeo</title>
+  <link rel="stylesheet" href="viewer/gallery.css">
+  <script defer src="viewer/viewer.js"></script>
+</head>
+<body>
+<svg class="icons" aria-hidden="true">
+  <symbol id="cube" viewBox="0 0 24 24">
+    <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>
+  </symbol>
+</svg>
+<header>
+  <div class="kicker">GTAGEO &nbsp; / &nbsp; STATIC HIGH &nbsp; / &nbsp; DAYLIGHT</div>
+  <h1>Street View meshes</h1>
+  <p>$count unflagged stations · $radius m radius · $triangles triangles</p>
+  <nav>$links</nav>
+</header>
+<main>
+  $cards
+</main>
+<footer>
+  <p>Each preview is a Blender render from the recorded camera centre. Mesh and wireframe show the original triangles, including solid foliage cards. Textured mode uses smaller copies of the embedded images. Download the GLBs for the original textures.</p>
+  <p>Across these stations, $agreement% of eligible pixels match the captured depth within 5 cm. All captures passed both review checks with zero flagged pixels. The local search radius leaves open boundaries. Some moving objects and rigged parts are absent. $gaps</p>
+</footer>
+
+<dialog aria-labelledby="scene-name">
+  <div class="bar">
+    <div class="step">
+      <button id="previous" aria-label="Previous scene" title="Previous scene">
+        <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
+      </button>
+      <span id="progress"></span>
+      <button id="next" aria-label="Next scene" title="Next scene">
+        <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>
+      </button>
+    </div>
+    <h2 id="scene-name" aria-live="polite"></h2>
+    <span id="count"></span>
+    <button id="close" aria-label="Close viewer" title="Close viewer (Esc)" autofocus>
+      <svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="toolbar">
+    <div role="group" aria-label="Shading">
+      <button data-mode="mesh" aria-pressed="true">Mesh</button>
+      <button data-mode="wire" aria-pressed="false">Wireframe</button>
+      <button data-mode="textured" aria-pressed="false">Textured</button>
+    </div>
+    <div role="group" aria-label="Camera">
+      <button id="street" title="Return to the capture centre">Street view</button>
+      <button id="overview" title="Frame the whole scene">Overview</button>
+      <button id="reset" title="Reset camera (R)" aria-label="Reset camera">
+        <svg viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="stage">
+    <canvas aria-label="Interactive mesh" aria-describedby="controls" tabindex="0"></canvas>
+    <div class="message" role="status" hidden></div>
+  </div>
+  <div id="controls">
+    <span class="mouse">Drag to orbit · Right-drag to pan · Scroll to zoom · Double-click to focus</span>
+    <span class="touch">Drag to orbit · Pinch to zoom · Two fingers to pan</span>
+    <a id="download" download>Download GLB</a>
+  </div>
+</dialog>
+</body>
+</html>

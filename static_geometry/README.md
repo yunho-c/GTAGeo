@@ -2,6 +2,8 @@
 
 A reference links each camera to a local mesh in metres and, optionally, to a static range map at the camera's resolution. It reads saved GTAGeo data and a local GTA V Legacy installation offline. The original captured range stays available for evaluation. No game session, RenderDoc replay, Blender installation or changes to the live capture environment are required.
 
+The [Street View gallery](../experiments/streetview/README.md) shows the ten unflagged daylight stations in a local Three.js viewer. Switch between the plain mesh, triangle wireframe and textured preview while keeping the same camera.
+
 ## Setup
 
 Run PowerShell at the repository root with **x64 Python 3.12** and an **x64 .NET 9 SDK**. Set `Paths.GTAV` and `Paths.Data` in `config.toml`. This step creates a separate interpreter and builds the CodeWalker reader in a Git-ignored directory. On a machine with a prepared `data/static-tools` directory, skip to [Build a collection](#build-a-collection).

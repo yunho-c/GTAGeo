@@ -1,0 +1,16 @@
+{
+  "name": "gtageo-streetview",
+  "private": true,
+  "scripts": {
+    "bundle": "esbuild viewer.js --bundle --minify --legal-comments=inline --target=es2022 --outfile=dist/viewer.js",
+    "test": "node test-viewer.cjs"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "gltf-validator": "2.0.0-dev.3.10",
+    "playwright": "1.61.1"
+  }
+}
