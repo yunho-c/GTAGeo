@@ -64,6 +64,35 @@ class RGBScreenTest(unittest.TestCase):
 
 
 class GeometryTargetTest(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
+    def test_proxy_layers_do_not_occlude_real_emissive_geometry(self):
+        from static_geometry.raycast import Surface
+
+        assets = ["DT1_02_RFL_PROXY.YDR", "dt1_14_dt1_emissive_dt1_14a.ydr",
+                  "dt1_14_dt1_emissive_dt1_14b.ydr", "dt1_14_dt1_emissive_dt1_14c.ydr",
+                  "id1_26_emissive.ydr", "id1_26_emissive_sign.ydr", "other_rfl_proxy.ydr"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            groups = []
+            vertices = np.zeros((len(assets), 3, 8), "<f4")
+            for i, asset in enumerate(assets):
+                y = i + 1
+                vertices[i, :, :3] = [[-1, y, -1], [1, y, -1], [0, y, 1]]
+                shader = "default.sps" if "rfl_proxy" in asset.lower() else "emissive.sps"
+                groups.append(dict(asset=asset, triangles=1, renderMask=255,
+                                   material=dict(name=shader, bucket=0, alpha=None)))
+            vertices.tofile(root / "vertices.f32")
+            np.arange(3 * len(groups), dtype="<i4").tofile(root / "faces.i32")
+            survey = SimpleNamespace(folder=root, groups=groups, scene=dict(radius=45, groups=groups))
+            solid, ignore = surfaces(survey, .1875)
+            np.testing.assert_array_equal(solid.groups, [5, 6])
+            self.assertEqual(len(ignore.faces), 0)
+            for visible in (True, False):
+                surface = Surface(survey, visible=visible)
+                depth, ids, _ = surface.reference_hits(np.zeros((1, 3)), np.array([[0., 1., 0.]]))
+                self.assertAlmostEqual(depth[0], 6., places=5)
+                self.assertEqual(ids[0], 5)
+
     def test_rigid_tangent_before_nonuniform_entity_scale(self):
         matrix = [[0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 1, 0], [5, 6, 7, 1]]
         stream = dict(rotation=[0, 0, 0, 1], scale=[2, 1, 1], pose=dict(kind="rigid", matrix=matrix))

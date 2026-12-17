@@ -2,6 +2,12 @@
 
 Use the intact High mesh for structural surfaces. Use the alpha-aware tracer for camera visibility. For occupancy, rasterize the solid and ignore meshes separately. The captured range remains the independent metric measurement. Keep normals, material maps and height textures for appearance and inspection. No height displacement enters these targets.
 
+## Reflection and emissive surfaces
+
+The [surface reader](mesh.py) excludes five specific drawables that obstruct measured surfaces in daylight. The rule matches exact asset names and preserves other emissive geometry. It applies to live raycasts, occupancy, and newly exported meshes. Raw triangle streams retain the original group IDs and all drawables.
+
+For an existing intact archive, regenerate training targets in a new directory directly from the saved streams. No game extraction is needed. Previously written PLY, GLB, cached range maps and targets still reflect their original settings. New build profiles and `targets.json` record `excluded_proxy_assets`. Include that list along with the source receipt in downstream cache keys. Use a new reference directory for a fresh build with this filter.
+
 ## Screen RGB first
 
 Run from the checkout with the [static geometry environment](README.md#setup). The paths below use the December 17 O16W layout. Choose new output directories for each build and audit.

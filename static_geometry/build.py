@@ -13,7 +13,7 @@ import tempfile
 import numpy as np
 
 from .inputs import digest
-from .mesh import read_geometry, trace_panels, write_ply
+from .mesh import PROXY_ASSETS, read_geometry, trace_panels, write_ply
 from .reference import (SCHEMA, Scene, check_file, checksum, load_projection, read_index,
                         verify_scene)
 
@@ -208,7 +208,7 @@ def build(root, sources, extractor, *, radius=45., batch_size=8, ranges=False, s
             raise ValueError("Choose a separate output directory outside the input captures")
         by_scene[item.scene_id].append(item)
     profile = dict(radius_m=float(radius), ranges=ranges, stride=stride, glb=glb, trace_fences=trace_fences,
-                   extractor=extractor.provenance())
+                   excluded_proxy_assets=sorted(PROXY_ASSETS), extractor=extractor.provenance())
     root.mkdir(parents=True, exist_ok=True)
     manifest = root / "index.json"
     if manifest.exists():

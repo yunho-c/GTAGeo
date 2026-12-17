@@ -12,7 +12,7 @@ import numpy as np
 from scripts import atlas_media, static_rgb
 from .cameras import project, read_range
 from .inputs import atlas_source
-from .mesh import write_ply
+from .mesh import PROXY_ASSETS, write_ply
 from .occupancy import masked, rasterize, surfaces
 from .reference import Reference, check_file, verify_scene
 
@@ -60,6 +60,7 @@ def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_ori
     write_ply(output / "ignore.ply", *unknown)
     info = dict(scene=view.entry["scene"], capture_sha256=source.fingerprint, key=source.key,
                 source_receipt=view.reference.index["scenes"][view.entry["scene"]]["receipt"],
+                excluded_proxy_assets=sorted(PROXY_ASSETS),
                 stride=stride, tolerance_m=tolerance, cell_m=cell_m, layer_limit=overflow,
                 solid_triangles=len(solid.faces), ignore_triangles=len(unknown.faces),
                 counts={k: int(v.sum()) for k, v in quality.items()})

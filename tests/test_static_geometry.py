@@ -117,6 +117,9 @@ class ReferenceTest(unittest.TestCase):
     def test_refuse_stale_and_corrupted(self):
         items = self.entries()
         build(self.root, items, self.reader)
+        with patch("static_geometry.build.PROXY_ASSETS", frozenset()):
+            with self.assertRaisesRegex(ValueError, "settings"):
+                build(self.root, items, self.reader)
         with self.assertRaisesRegex(ValueError, "settings"):
             build(self.root, items, self.reader, radius=10)
         self.csv.write_text(self.header + row("ground-view/a", 2))

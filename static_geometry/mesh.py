@@ -3,6 +3,26 @@
 import numpy as np
 
 
+# These drawables add false foreground surfaces in the paired depth captures.
+# Other assets with the same shaders include real walls, lights and signs.
+PROXY_ASSETS = frozenset({
+    "dt1_02_rfl_proxy.ydr",
+    "dt1_14_dt1_emissive_dt1_14a.ydr",
+    "dt1_14_dt1_emissive_dt1_14b.ydr",
+    "dt1_14_dt1_emissive_dt1_14c.ydr",
+    "id1_26_emissive.ydr",
+})
+
+
+def _surface_group(group, visible):
+    material = group["material"]
+    return (material["bucket"] in (0, 3)
+            and "shadow_proxy" not in material["name"]
+            and material["name"] != "cable.sps"
+            and group.get("asset", "").lower() not in PROXY_ASSETS
+            and (not visible or bool(group["renderMask"] & 1)))
+
+
 def read_geometry(folder, scene, *, visible=False):
     vertices = np.fromfile(folder / "vertices.f32", "<f4").reshape(-1, 8)
     faces = np.fromfile(folder / "faces.i32", "<i4").reshape(-1, 3)
@@ -13,11 +33,8 @@ def read_geometry(folder, scene, *, visible=False):
         raise ValueError("Invalid indexed mesh")
     # Retain whole triangles whose bounding boxes can intersect the local sphere.
     # Alpha-tested materials are treated as solid. Blended surfaces and decals are omitted.
-    materials = [g["material"] for g in groups]
-    keep = np.array([m["bucket"] in (0, 3) and "shadow_proxy" not in m["name"]
-                     and m["name"] != "cable.sps" for m in materials])[ids]
-    if visible:
-        keep &= np.array([bool(g["renderMask"] & 1) for g in groups])[ids]
+    # Filter by original group ID so raw streams and attribution remain aligned.
+    keep = np.array([_surface_group(g, visible) for g in groups])[ids]
     corners = vertices[faces, :3]
     nearest = np.clip(0., corners.min(axis=1), corners.max(axis=1))
     keep &= np.linalg.norm(nearest, axis=1) <= scene["radius"]
