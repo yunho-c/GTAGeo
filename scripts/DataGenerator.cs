@@ -92,6 +92,8 @@ namespace DataGeneration
 
     public class ConfigGeneration
     {
+        public bool MapPanoramasGroundOnly { get; set; }
+        public bool StaticScene { get; set; }
         public bool GenerateRGB { get; set; }
         public bool GenerateDepth { get; set; }
         public bool GenerateStencil { get; set; }
@@ -464,11 +466,17 @@ namespace DataGeneration
             Function.Call(Hash.SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0.0f, 0.0f);
         }
 
-        public void Toggle()
+        private bool appliedFogModifier;
+
+        public void Toggle(bool preserveAtmosphere = false)
         {
             this.Active = !this.Active;
-            if (this.Active) Function.Call(Hash.SET_TIMECYCLE_MODIFIER, "INT_NO_fogALPHA");
-            else Function.Call(Hash.CLEAR_TIMECYCLE_MODIFIER);
+            if (this.Active)
+            {
+                appliedFogModifier = !preserveAtmosphere;
+                if (appliedFogModifier) Function.Call(Hash.SET_TIMECYCLE_MODIFIER, "INT_NO_fogALPHA");
+            }
+            else if (appliedFogModifier) Function.Call(Hash.CLEAR_TIMECYCLE_MODIFIER);
         }
     }
 
@@ -607,7 +615,7 @@ namespace DataGeneration
 
         public void EnableFpv() { if (!this.fpvActive) this.ToggleFpv(); }
         public void DisableFpv() { if (this.fpvActive) this.ToggleFpv(); }
-        public void EnableVisualModifier() { if (!this.VisualModifier.Active) this.VisualModifier.Toggle(); }
+        public void EnableVisualModifier(bool preserveAtmosphere = false) { if (!this.VisualModifier.Active) this.VisualModifier.Toggle(preserveAtmosphere); }
         public void DisableVisualModifier() { if (this.VisualModifier.Active) this.VisualModifier.Toggle(); }
         public void EnableFreeze() { if (!this.freezeActive) this.ToggleFreeze(); }
         public void DisableFreeze() { if (this.freezeActive) this.ToggleFreeze(); }
@@ -1011,12 +1019,15 @@ namespace DataGeneration
             // Iterate over the views, set the headings and camera rotations, and render the views
             for (int i = 0; i < numberOfViews; i++)
             {
+                StaticSceneGuard.BeforeView();
                 string heading = GlobalConfig.Config.Panorama.PanoramaHeadings[i];
                 Rotation rot = GlobalConfig.Config.PanoramaRotations[i];
                 Vector3 cameraRotation = new Vector3(rot.X, rot.Y, rot.Z);
                 bool waitForDepthStencil = i < 6;
                 RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil);
+                StaticSceneGuard.AfterView();
             }
+            StaticSceneGuard.FinishStation(dataPath, fileName);
         }
 
         private static void RenderDroneViews(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? buildingPositionOrNull)
@@ -1226,6 +1237,11 @@ namespace DataGeneration
             RenderTargets renderTargets = null;
             if (location == LocationOption.MapBased) renderTargets = new RenderTargets(Path.Combine(GlobalConfig.Config.Paths.Data, "render_targets.csv"));
 
+            bool mapPanorama = location == LocationOption.MapBased && groundView == GroundViewOption.Panorama;
+            if (mapPanorama && GlobalConfig.Config.Generation.MapPanoramasGroundOnly)
+                aerialView = AerialViewOption.None;
+            var conditions = mapPanorama ? CaptureConditions.Load(GlobalConfig.Config.Paths.Data, renderTargets) : null;
+
             // If overlapping aerial-view images are to be generated, skip the rest of the data generation steps
             if (aerialView == AerialViewOption.Overlapping)
             {
@@ -1259,15 +1275,21 @@ namespace DataGeneration
                     if (groundView != GroundViewOption.None)
                     {
                         // Set the time and weather
-                        gameState.SetTime();
-                        gameState.SetWeather();
-                        Script.Wait(GlobalConfig.Config.Generation.WaitAfterChange);
+                        if (mapPanorama && GlobalConfig.Config.Generation.StaticScene) StaticSceneGuard.BeginStation();
+                        if (conditions != null) conditions.Apply(fileName, gameState);
+                        else
+                        {
+                            gameState.SetTime();
+                            gameState.SetWeather();
+                            Script.Wait(GlobalConfig.Config.Generation.WaitAfterChange);
+                        }
 
                         // Change the position of the player
                         Vector3 randomRotation = new Vector3(0f, 0f, 0f);
                         if (location == LocationOption.MapBased) GameData.TeleportPlayer(renderTargets.Locations[i].Position, renderTargets.Locations[i], gameState);
                         else if (location == LocationOption.Random) randomRotation = GameData.TeleportPlayerRandom(gameState);
 
+                        StaticSceneGuard.AfterTeleport();
                         // Enable scene freeze
                         gameState.EnableFreeze();
 
@@ -1275,7 +1297,7 @@ namespace DataGeneration
                         {
                             // Render all views
                             if (groundView == GroundViewOption.Panorama)
-                                RenderPanoramaViews(renderDoc, metadataLogger, dataPathGroundView, fileName, null);
+                                RenderPanoramaViews(renderDoc, metadataLogger, dataPathGroundView, fileName, conditions?.CameraCenter(fileName));
                             else if (groundView == GroundViewOption.Drone)
                                 RenderDroneViews(renderDoc, metadataLogger, dataPathGroundView, fileName, null);
                             else if (groundView == GroundViewOption.SingleView && location == LocationOption.MapBased)
@@ -1295,9 +1317,13 @@ namespace DataGeneration
                     if (aerialView == AerialViewOption.Corresponding)
                     {
                         // Set the time and weather
-                        gameState.SetTime(11, 0, 0);
-                        gameState.SetWeather("EXTRASUNNY");
-                        Script.Wait(GlobalConfig.Config.Generation.WaitAfterChange);
+                        if (conditions != null) conditions.Apply(fileName, gameState);
+                        else
+                        {
+                            gameState.SetTime(11, 0, 0);
+                            gameState.SetWeather("EXTRASUNNY");
+                            Script.Wait(GlobalConfig.Config.Generation.WaitAfterChange);
+                        }
 
                         // Calculate the altitude for the aerial-view camera and set the rotation to the nadir view
                         Vector3 groundPosition = Game.Player.Character.Position;
@@ -1310,7 +1336,7 @@ namespace DataGeneration
                         GameData.TeleportPlayer(cameraPosition, null, gameState);
 
                         // Enable scene freeze and visual modifier
-                        gameState.EnableVisualModifier();
+                        gameState.EnableVisualModifier(preserveAtmosphere: conditions != null);
                         gameState.EnableFreeze();
 
                         try
@@ -1344,6 +1370,8 @@ namespace DataGeneration
             finally
             {
                 // Disable No-Clip and FPV
+                StaticSceneGuard.Stop();
+                conditions?.Release();
                 gameState.DisableNoClip();
                 gameState.DisableFpv();
             }

@@ -1,0 +1,122 @@
+--- a/mod/DataGenerator.cs
++++ b/mod/DataGenerator.cs
+@@ -95,6 +95,7 @@
+     public class ConfigGeneration
+     {
+         public bool ExportOpenCVCameras { get; set; }
++        public bool MapPanoramasGroundOnly { get; set; }
+         public bool GenerateRGB { get; set; }
+         public bool GenerateDepth { get; set; }
+         public bool GenerateStencil { get; set; }
+@@ -522,11 +523,17 @@
+             Function.Call(Hash.SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0.0f, 0.0f);
+         }
+ 
+-        public void Toggle()
++        private bool appliedFogModifier;
++
++        public void Toggle(bool preserveAtmosphere = false)
+         {
+             this.Active = !this.Active;
+-            if (this.Active) Function.Call(Hash.SET_TIMECYCLE_MODIFIER, "INT_NO_fogALPHA");
+-            else Function.Call(Hash.CLEAR_TIMECYCLE_MODIFIER);
++            if (this.Active)
++            {
++                appliedFogModifier = !preserveAtmosphere;
++                if (appliedFogModifier) Function.Call(Hash.SET_TIMECYCLE_MODIFIER, "INT_NO_fogALPHA");
++            }
++            else if (appliedFogModifier) Function.Call(Hash.CLEAR_TIMECYCLE_MODIFIER);
+         }
+     }
+ 
+@@ -665,7 +672,7 @@
+ 
+         public void EnableFpv() { if (!this.fpvActive) this.ToggleFpv(); }
+         public void DisableFpv() { if (this.fpvActive) this.ToggleFpv(); }
+-        public void EnableVisualModifier() { if (!this.VisualModifier.Active) this.VisualModifier.Toggle(); }
++        public void EnableVisualModifier(bool preserveAtmosphere = false) { if (!this.VisualModifier.Active) this.VisualModifier.Toggle(preserveAtmosphere); }
+         public void DisableVisualModifier() { if (this.VisualModifier.Active) this.VisualModifier.Toggle(); }
+         public void EnableFreeze() { if (!this.freezeActive) this.ToggleFreeze(); }
+         public void DisableFreeze() { if (this.freezeActive) this.ToggleFreeze(); }
+@@ -1230,10 +1237,9 @@
+         private static void RenderPanoramaViews(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPositionOrNull, ReplayWindow pending)
+         {
+             // Get the current camera position if not given as parameter
+-            if (cameraPositionOrNull == null) cameraPositionOrNull = GameData.GetCameraPosition(null);
+-            Vector3 cameraPosition = (Vector3)cameraPositionOrNull;
+-
+-            if (GlobalConfig.Config.Camera.PanoramaHeightAGL.HasValue)
++            Vector3 cameraPosition = cameraPositionOrNull ?? GameData.GetCameraPosition(null);
++
++            if (!cameraPositionOrNull.HasValue && GlobalConfig.Config.Camera.PanoramaHeightAGL.HasValue)
+                 cameraPosition = GameData.AtGroundHeight(cameraPosition, GlobalConfig.Config.Camera.PanoramaHeightAGL.Value);
+ 
+             // The first six faces carry RGB, depth and stencil. The remaining views improve RGB blending.
+@@ -1490,6 +1496,11 @@
+             RenderTargets renderTargets = null;
+             if (location == LocationOption.MapBased) renderTargets = new RenderTargets(Path.Combine(GlobalConfig.Config.Paths.Data, "render_targets.csv"));
+ 
++            bool mapPanorama = location == LocationOption.MapBased && groundView == GroundViewOption.Panorama;
++            if (mapPanorama && GlobalConfig.Config.Generation.MapPanoramasGroundOnly)
++                aerialView = AerialViewOption.None;
++            var conditions = mapPanorama ? CaptureConditions.Load(GlobalConfig.Config.Paths.Data, renderTargets) : null;
++
+             // If overlapping aerial-view images are to be generated, skip the rest of the data generation steps
+             if (aerialView == AerialViewOption.Overlapping)
+             {
+@@ -1535,7 +1546,8 @@
+                     if (groundView != GroundViewOption.None)
+                     {
+                         // Set the time and weather
+-                        PrepareCaptureEnvironment(gameState, overhead: false, overlapTeleport: overlapEnvironment);
++                        if (conditions != null) conditions.Apply(fileName, gameState);
++                        else PrepareCaptureEnvironment(gameState, overhead: false, overlapTeleport: overlapEnvironment);
+ 
+                         // Change the position of the player
+                         Vector3 randomRotation = new Vector3(0f, 0f, 0f);
+@@ -1553,7 +1565,7 @@
+                         {
+                             // Render all views
+                             if (groundView == GroundViewOption.Panorama)
+-                                RenderPanoramaViews(renderDoc, metadataLogger, dataPathGroundView, fileName, null, pending);
++                                RenderPanoramaViews(renderDoc, metadataLogger, dataPathGroundView, fileName, conditions?.CameraCenter(fileName), pending);
+                             else if (groundView == GroundViewOption.Drone)
+                                 RenderDroneViews(renderDoc, metadataLogger, dataPathGroundView, fileName, null);
+                             else if (groundView == GroundViewOption.SingleView && location == LocationOption.MapBased)
+@@ -1573,7 +1585,8 @@
+                     if (aerialView == AerialViewOption.Corresponding)
+                     {
+                         // Set the time and weather
+-                        PrepareCaptureEnvironment(gameState, overhead: true, overlapTeleport: overlapEnvironment);
++                        if (conditions != null) conditions.Apply(fileName, gameState);
++                        else PrepareCaptureEnvironment(gameState, overhead: true, overlapTeleport: overlapEnvironment);
+ 
+                         // Calculate the altitude for the aerial-view camera and set the rotation to the nadir view
+                         Vector3 groundPosition = Game.Player.Character.Position;
+@@ -1590,7 +1603,7 @@
+                         GameData.TeleportPlayer(cameraPosition, null, gameState);
+ 
+                         // Enable scene freeze and visual modifier
+-                        gameState.EnableVisualModifier();
++                        gameState.EnableVisualModifier(preserveAtmosphere: conditions != null);
+                         gameState.EnableFreeze();
+ 
+                         try
+@@ -1635,6 +1648,7 @@
+                 }
+                 finally
+                 {
++                    conditions?.Release();
+                     gameState.DisableNoClip();
+                     gameState.DisableFpv();
+                 }
+--- a/mod/DataGeneration.csproj
++++ b/mod/DataGeneration.csproj
+@@ -87,6 +87,7 @@
+   </ItemGroup>
+   <ItemGroup>
+     <Compile Include="DataGenerator.cs" />
++    <Compile Include="CaptureConditions.cs" />
+     <Compile Include="Properties\AssemblyInfo.cs" />
+     <Compile Include="RenderDoc.cs" />
+     <Compile Include="RenderDocHeader.cs" />

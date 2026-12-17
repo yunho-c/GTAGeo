@@ -1,0 +1,15 @@
+--- a/generate_data.py
++++ b/generate_data.py
+@@ -90,8 +90,9 @@
+     pano_file_path = file_path.with_name(f'{prefix}_{modality}{file_path.suffix}')
+     from atlas_rgb import write_if_enabled
+-    if write_if_enabled(CONFIG, cubemap_file_paths, pano_file_path):
+-        LOGGER.info('Stitched calibrated atlas RGB panorama "%s".', pano_file_path)
+-        return pano_file_path
++    stitched = write_if_enabled(CONFIG, cubemap_file_paths, pano_file_path)
++    if stitched:
++        LOGGER.info('Stitched calibrated atlas RGB panorama "%s".', stitched)
++        return stitched
+ 
+     # Load all cubemaps
+     cubemaps = []

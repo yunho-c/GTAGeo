@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Static scene pilot · GTAGeo</title>
+<style>
+:root{color-scheme:dark;--bg:#101517;--card:#172024;--ink:#eff4f4;--soft:#a7b9bf;--line:#304046;--old:#f9be73;--new:#68dfc7}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.5 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1620px;margin:auto;padding:22px clamp(14px,3vw,48px) 55px}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(25px,2.5vw,38px);font-weight:600;letter-spacing:-.035em;line-height:1.22}
+h2{font-size:22px;font-weight:600;letter-spacing:-.02em}
+h3{font-size:16px;font-weight:600}
+small,.muted,.method{color:var(--soft)}
+small{font-size:13px}
+a{color:var(--new);text-underline-offset:3px}a:hover{color:var(--ink)}
+.eyebrow{display:flex;align-items:center;gap:9px;font:600 12px/1.5 "Segoe UI",sans-serif;letter-spacing:.13em;text-transform:uppercase;color:var(--new);margin-bottom:5px}
+.symbol{width:19px;height:12px;border-radius:50%;border:2px solid currentColor;transform:rotate(-20deg);display:inline-block}
+.row,.tools,.controls,.caption,.details,.nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.row,.caption,.details{justify-content:space-between}
+.nav{gap:18px;font-size:14px}
+.metrics{display:grid;grid-template-columns:1.04fr 1.3fr 1.08fr 1.1fr;gap:20px;border-block:1px solid var(--line);margin:20px 0;padding:15px 0}
+.metric{display:grid;gap:1px}
+.metric strong{font-size:clamp(21px,1.8vw,29px);font-weight:550;letter-spacing:-.02em}
+.metric span{color:var(--soft);font-size:14px}
+.metric .before,.before{color:var(--old);font-size:inherit}
+.metric .after,.after{color:var(--new);font-size:inherit}
+.metric .arrow{font-size:20px;color:var(--soft);font-weight:400}
+button,select{font:inherit;background:var(--card);color:inherit;padding:7px 12px;border:1px solid var(--line);border-radius:7px;min-height:38px;cursor:pointer}
+button:hover,select:hover{border-color:var(--soft)}
+button[aria-pressed=true]{border-color:var(--new);background:#183e39;color:#acffef}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid var(--new);outline-offset:3px}
+button:disabled{opacity:.45;cursor:default}
+.controls{gap:5px}
+.chooser{display:flex;min-width:0;align-items:center;gap:6px}
+#station{flex:1;min-width:0;max-width:100%;font-weight:550}
+#prev,#next{font-size:20px;line-height:1;padding-inline:12px}
+.segment{display:flex;gap:4px;padding:3px;border-radius:9px;background:#0c1012;border:1px solid var(--line)}
+.segment button{min-height:33px;border:none;background:transparent;font-size:14px;color:var(--soft);padding:5px 12px;border-radius:6px}
+.segment button:hover{background:var(--card);color:var(--ink)}
+.segment button[aria-pressed=true]{background:#303f44;color:var(--ink);box-shadow:0 1px 4px #0002}
+#weather button[aria-pressed=true]{color:#bcfff0;background:#19433d}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:12px 0 7px}
+.caption{padding:0 0 7px;gap:4px}
+.tag{display:inline-flex;align-items:center;gap:7px;font-size:15px;font-weight:600}
+.tag:before{content:"";width:8px;height:8px;background:currentColor;border-radius:50%}
+.scene{position:relative;isolation:isolate;overflow:hidden;border-radius:8px;background:#080b0d;aspect-ratio:2}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+canvas.drag{cursor:grabbing}
+.mark{display:none;position:absolute;transform:translate(-50%,-50%);width:13px;height:13px;border:2px solid white;box-shadow:0 0 0 1px #000c,inset 0 0 0 1px #000b;pointer-events:none;border-radius:50%}
+.dist{color:white;position:absolute;pointer-events:none;bottom:9px;left:10px;background:#091215df;font-size:14px;padding:4px 9px;border-radius:5px}
+.toolbar{margin-top:12px}
+.tools{gap:6px}
+.tools button{font-size:14px}
+#zoom{font-size:13px;color:var(--soft);min-width:42px;text-align:center}
+.details{font-size:13px;color:var(--soft);gap:8px}
+#legend{min-height:22px}
+.ramp{display:inline-block;vertical-align:middle;width:115px;height:9px;margin:0 6px;background:linear-gradient(90deg,#25154c,#354b88,#1b938f,#7dd36e,#ffeb85);border-radius:6px}
+.key{display:inline-block;width:11px;height:11px;border-radius:2px;margin:0 4px 0 12px}
+.meter{background:var(--card);border-radius:10px;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px;padding:14px 18px}
+.meter span{display:block;font-size:13px;color:var(--soft)}
+.meter strong{display:block;font-size:16px;font-weight:550;margin-top:2px}
+.files{margin:10px 0 0;font-size:13px}
+.files a{margin-right:12px}
+#note{color:var(--old);font-size:13px}
+section.audit{margin-top:32px;border-top:1px solid var(--line);padding-top:21px}
+.reading{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin:16px 0 0}
+.method{font-size:14px;max-width:105ch;line-height:1.6}
+.reading p{margin:6px 0 14px}
+.reading>div{min-width:0}
+.scroll{overflow:auto;margin:12px 0}
+table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:right}
+th{font-weight:500;color:var(--soft);background:var(--card)}
+th:first-child,td:first-child{text-align:left}
+tbody tr[aria-current=true]{background:#173330}
+#roster tbody tr:hover{background:#203034}
+td button{background:none;border:none;text-align:left;padding:0;min-height:25px;color:var(--new)}
+.barbox{display:grid;gap:3px;min-width:90px}.barbox i{display:block;height:5px;border-radius:3px}
+footer{padding-top:22px;color:var(--soft);font-size:13px}
+#error{color:var(--old)}
+@media(max-width:960px){.metrics{grid-template-columns:1fr 1fr;gap:12px}.meter{grid-template-columns:1fr 1fr}.reading{grid-template-columns:1fr}.nav{gap:12px}}
+@media(max-width:700px){.pair{grid-template-columns:100%}.metric span,.metric small{font-size:12px}.metric strong{font-size:19px}.metrics{gap:10px}.chooser{width:100%}.segment{flex-wrap:wrap}.segment button{padding:5px 8px;font-size:13px}#weather{display:grid;grid-template-columns:1fr 1fr;width:100%}.meter{padding:12px}.meter strong{font-size:14px}.row{gap:10px}.nav{font-size:13px}.caption small{font-size:12px}}
+@media(max-width:700px){#mode{display:grid;grid-template-columns:1fr 1fr;width:100%}.tools{display:grid;grid-template-columns:1fr 1fr auto auto auto;width:100%}.tools button{padding:5px 7px;font-size:13px}#zoom{min-width:30px}.metric{min-width:0}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:380px){.tools button{padding:5px;font-size:12px}#zoom{min-width:24px}.metric strong{font-size:17px}.tools{gap:4px}}
+</style>
+<main>
+  <header class="row">
+    <div><div class="eyebrow"><span class="symbol"></span> GTAGeo &nbsp;/&nbsp; O16W &nbsp;/&nbsp; 20 m atlas</div><h1>Static scene review</h1></div>
+    <nav class="nav"><a href="#metrics">Depth &amp; throughput</a><a href="#stations">Station index</a><a href="pilot-summary.json">Audit JSON</a></nav>
+  </header>
+  <div class="metrics" id="kpis"></div>
+  <section id="compare">
+    <div class="row">
+      <div class="chooser">
+        <button type="button" id="prev" aria-label="Previous station">‹</button>
+        <select id="station" aria-label="Station"></select>
+        <button type="button" id="next" aria-label="Next station">›</button>
+      </div>
+      <div class="segment" id="weather" role="group" aria-label="Condition">
+        <button>11:00 Sunny</button><button>06:30 Fog</button><button>18:30 Rain</button><button>22:00 Overcast</button>
+      </div>
+    </div>
+    <div class="row toolbar">
+      <div class="segment" id="mode" role="group" aria-label="Display">
+        <button>RGB</button><button>Metric range</button><button>Depth consistency</button><button>Range change</button>
+      </div>
+      <div class="tools">
+        <button id="focus">Inspect change</button><button id="fit">Full panorama</button>
+        <button id="out" aria-label="Zoom out">−</button><span id="zoom"></span><button id="in" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <p id="error" role="alert"></p>
+    <div class="pair" aria-label="Synchronized original and static panoramas">
+      <figure><figcaption class="caption"><span class="tag before">Original atlas</span><small id="oldTime"></small></figcaption>
+        <div class="scene"><canvas aria-label="Original scene"></canvas><div class="mark"></div><div class="dist"></div></div></figure>
+      <figure><figcaption class="caption"><span class="tag after">Static pilot</span><small id="newTime"></small></figcaption>
+        <div class="scene"><canvas aria-label="Static scene"></canvas><div class="mark"></div><div class="dist"></div></div></figure>
+    </div>
+    <div class="details"><div id="legend"></div><div id="probe" class="tabular-nums"></div></div>
+    <div class="meter" id="selected" aria-live="polite"></div>
+    <div class="row files"><div id="links"></div><span id="note"></span></div>
+  </section>
+  <section class="audit" id="metrics">
+    <h2>Depth consistency &amp; throughput</h2>
+    <div class="reading">
+      <div>
+        <h3>Same camera, four conditions</h3>
+        <p class="method" id="spreadText"></p>
+        <div class="scroll"><table id="thresholds"><thead><tr><th>Range spread</th><th class="before">Original</th><th class="after">Static</th><th>Reduction</th></tr></thead><tbody></tbody></table></div>
+        <p class="method" id="coverage"></p>
+        <p class="method" id="lower"></p>
+        <div id="exceptions" class="tools" style="margin-bottom:14px"></div>
+        <h3>Daylight occlusions</h3><p class="method" id="actors"></p>
+        <button id="lossCase">Inspect the most lost returns</button>
+      </div>
+      <div>
+        <h3>Verified capture rate</h3><p class="method" id="rate"></p>
+        <div class="scroll"><table id="speed"><thead><tr><th>Condition</th><th>Pairs</th><th>Median interval</th><th>Flagged pairs</th></tr></thead><tbody></tbody></table></div>
+        <p class="method" id="timing"></p>
+        <h3>Comparison limits</h3><p class="method" id="limits"></p>
+        <p class="method" id="hud"></p>
+      </div>
+    </div>
+  </section>
+  <section class="audit" id="stations">
+    <div class="row"><h2>Station index</h2><select id="order" aria-label="Sort stations"><option value="capture">Capture order</option><option value="number">Station number</option><option value="risk">Largest remaining spread</option><option value="gain">Largest improvement</option><option value="loss">Smallest improvement</option><option value="cars">Most daylight actor pixels</option></select></div>
+    <p class="method">Select a station to inspect it. The percentages count shared rays with more than 1 m of spread across conditions. Bars use a common scale.</p>
+    <div class="scroll"><table id="roster"><thead><tr><th>Station · Road</th><th>Shared rays</th><th class="before">Original</th><th class="after">Static</th><th>Spread &gt;1 m</th><th>Daylight actor pixels</th><th>Static flags</th></tr></thead><tbody></tbody></table></div>
+  </section>
+  <footer><div class="nav"><a href="depth-consistency.csv">Station metrics CSV</a><a href="paired-captures.csv">Capture metrics CSV</a><a href="daylight-comparison.json">Daylight stencil audit</a><a href="manifest.json">Manifest</a><a href="#compare">Back to comparison ↑</a></div>
+  <p style="margin-top:10px">The viewer uses embedded stitched previews and sampled range. Measurements use all 4096 × 2048 pixels. File links open the original JPEG XL files or metadata. Decode the packed range with atlas_media.read_range before use.</p></footer>
+</main>
+<!--PREVIEWS-->
+<script>
+const report=__SUMMARY__;
+const $ = id => document.getElementById(id);
+const integer = n => n.toLocaleString("en-US");
+const pct = (n,d) => d ? (100*n/d).toFixed(2)+"%" : "—";
+const duration = s => Math.floor(Math.round(s)/60)+"m "+String(Math.round(s)%60).padStart(2,"0")+"s";
+const conditions=["daylight","0630-foggy","1830-rain","2200-overcast"];
+const labels=["Sunny","Fog","Rain","Overcast"];
+const stats=report.station_results, T=report.throughput, day=report.day, A=report.all_four, B=report.extra_three;
+const rate=n=>n.toFixed(1);
+const gt=(ob,side,mm=1000)=>ob[side+"_gt_"+mm+"mm"];
+const fraction=(ob,side,mm=1000)=>pct(gt(ob,side,mm),ob.shared);
+const badge=(title,txt,caption)=>'<div class="metric"><span>'+title+'</span><strong>'+txt+'</strong><small>'+caption+'</small></div>';
+function overview(){
+  const flags=report.rows.filter(r=>r.flagged_pixels).length;
+  $("kpis").innerHTML=badge("Matched captures",report.pairs+" / 128",report.stations+" stations × 4 conditions")+
+    badge("Range spread over 1 m",'<span class="before">'+fraction(A,"original")+'</span> <span class="arrow">→</span> <span class="after">'+fraction(A,"static")+'</span>',"Original → static · shared rays")+
+    badge("Pairs with actor flags",flags+" / "+report.pairs,"Six stencil faces per capture")+
+    badge("Verified throughput",rate(T.retained_per_hour)+" / h",duration(T.launch_to_close_s)+" from launch to shutdown");
+  $("spreadText").textContent="Spread is the farthest minus the nearest radial return across conditions. Both sets use the same "+integer(A.shared)+" rays with positive range in all eight panoramas. Each pixel counts once. "+report.stations_improved+" of "+report.stations+" stations had fewer rays above 1 m after suppression.";
+  for (const mm of [100,250,1000]){
+    const gain=A["relative_reduction_"+mm+"mm_pct"];
+    $("thresholds").tBodies[0].insertRow().innerHTML="<td>Over "+(mm===1000?"1 m":mm/10+" cm")+"</td><td>"+fraction(A,"original",mm)+"</td><td>"+fraction(A,"static",mm)+"</td><td>"+(gain===null?"—":gain.toFixed(1)+"%")+"</td>";
+  }
+  $("coverage").textContent="Rays with four returns accounted for "+pct(A.original_valid,A.rays)+" of all original pixels and "+pct(A.static_valid,A.rays)+" of static pixels. "+integer(A.static_only)+" rays gained four-way coverage and "+integer(A.original_only)+" lost it. Excluding daylight, the share above 1 m went from "+fraction(B,"original")+" to "+fraction(B,"static")+" on "+integer(B.shared)+" shared rays.";
+  $("lower").textContent="In the lower half of the panorama (rows 1024–2047), the share over 1 m went from "+pct(A.lower_original_gt_1000mm,A.lower_shared)+" to "+pct(A.lower_static_gt_1000mm,A.lower_shared)+" on "+integer(A.lower_shared)+" shared rays. In the upper half it went from "+pct(A.original_gt_1000mm-A.lower_original_gt_1000mm,A.shared-A.lower_shared)+" to "+pct(A.static_gt_1000mm-A.lower_static_gt_1000mm,A.shared-A.lower_shared)+".";
+  const regressions=stats.filter(s=>gain(s)<0).sort((a,b)=>gain(a)-gain(b));
+  if(regressions.length){
+    const title=document.createElement("small");title.textContent="More rays over 1 m";$("exceptions").append(title);
+    for(const station of regressions){
+      const btn=document.createElement("button");
+      btn.textContent=station.station.slice(-5)+" (+"+(-gain(station)).toFixed(2)+" pp)";
+      btn.title=station.road+" · change in percentage points";
+      btn.onclick=async()=>{mode=2;await choose(station.station);focusChange(true);$("compare").scrollIntoView()};
+      $("exceptions").append(btn);
+    }
+  }
+  const lossCase=stats.reduce((a,b)=>a.day_lost>b.day_lost?a:b);
+  $("actors").textContent="Vehicle and pedestrian labels fell from "+integer(day.actor_pixels)+" to "+integer(day.static_actor_pixels)+" out of "+integer(day.samples)+" daytime face samples. Of "+integer(day.common)+" labeled panorama pixels with two valid ranges, "+pct(day.farther_25cm,day.common)+" measured more than 25 cm farther away after clearing. "+integer(day.original_only)+" lost their return, including "+integer(lossCase.day_lost)+" at "+label(lossCase)+". Stencil classes 1 and 2 supply this comparison. Flags also include their bit variants.";
+  $("lossCase").textContent="Inspect "+label(lossCase);
+  $("lossCase").onclick=async()=>{condition=0; mode=3; await choose(lossCase.station); focusChange(); $("compare").scrollIntoView()};
+  $("rate").textContent="The final build produced "+report.pairs+" verified pairs in "+duration(T.launch_to_close_s)+", including game startup and shutdown. The median interval was "+T.median_s.toFixed(2)+" s and the 90th percentile was "+T.p90_s.toFixed(2)+" s. The two images per pair total "+(report.image_bytes/1e6).toFixed(1)+" MB.";
+  for(const [i,c] of conditions.entries()){
+    const group=report.rows.filter(r=>r.condition===c);
+    $("speed").tBodies[0].insertRow().innerHTML="<td>"+labels[i]+"</td><td>"+group.length+"</td><td>"+T.median_by_condition_s[c].toFixed(2)+" s</td><td>"+group.filter(r=>r.flagged_pixels).length+"</td>";
+  }
+  $("timing").textContent="Intervals span "+T.interval_count+" successive checkpoints within sessions. There were "+T.retries+" stencil retries. I repeated all stations with per-frame HUD suppression after seeing a minimap in some RGB images. Including activation, the sky-face validation stop and "+T.superseded+" replaced checkpoints, the pilot took "+duration(T.elapsed_including_preflight_s)+" ("+rate(T.per_hour_including_preflight)+" retained pairs/h).";
+  const clocks=report.rows.filter(r=>r.condition==="daylight").map(r=>r.old_clock).sort();
+  $("hud").textContent="A screen for repeated minimap details flagged "+report.original_hud_suspects+" original and "+report.static_hud_suspects+" static RGB panoramas. It checks the same region at eight compass headings for correlated texture. Flags call for visual review. They do not affect range or the actor stencil counts.";
+  $("limits").textContent="The 32 training stations include known occlusions. The original daylight clock ranged from "+clocks[0]+" to "+clocks.at(-1)+". Static daylight was fixed at 11:00. Station 00001 used an older daylight RGB stitch. The other three clocks match. The largest measured center offset was "+(report.max_pose_delta_m*1000).toFixed(2)+" mm. Foliage, reflections, weather effects and level-of-detail changes can persist. Repeatability alone cannot establish absolute accuracy.";
+}
+let selected=stats[0], condition=0, mode=0, request=0, content, current, z=1, cx=.5, cy=.5, drag=null;
+const canvases=[...document.querySelectorAll("canvas")], marks=[...document.querySelectorAll(".mark")], distances=[...document.querySelectorAll(".dist")];
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const wrap=x=>x-Math.floor(x);
+const label=s=>s.station.slice(-5)+" · "+s.road;
+const gain=s=>s.original_gt_1000mm_pct-s.static_gt_1000mm_pct;
+const sorted=()=>[...stats].sort(({number:(a,b)=>a.station.localeCompare(b.station),risk:(a,b)=>b.static_gt_1000mm_pct-a.static_gt_1000mm_pct,gain:(a,b)=>gain(b)-gain(a),loss:(a,b)=>gain(a)-gain(b),cars:(a,b)=>b.day_original_actors-a.day_original_actors})[$("order").value]||(()=>0));
+function roster(){
+  const body=$("roster").tBodies[0], peak=Math.max(.001,...stats.flatMap(r=>[r.original_gt_1000mm_pct,r.static_gt_1000mm_pct]));
+  body.replaceChildren();
+  $("station").replaceChildren();
+  for(const s of sorted()){
+    $("station").add(new Option(label(s),s.station));
+    const row=body.insertRow();
+    row.setAttribute("aria-current",s.station===selected.station);
+    const button=document.createElement("button");
+    button.textContent=label(s);
+    button.onclick=()=>{choose(s.station);$("compare").scrollIntoView({block:"start"})};
+    row.insertCell().append(button);
+    for(const text of [integer(s.shared),fraction(s,"original"),fraction(s,"static")])row.insertCell().textContent=text;
+    row.cells[2].className="before";row.cells[3].className="after";
+    row.insertCell().innerHTML='<div class="barbox" aria-hidden="true"><i style="background:var(--old);width:'+100*s.original_gt_1000mm_pct/peak+'%"></i><i style="background:var(--new);width:'+100*s.static_gt_1000mm_pct/peak+'%"></i></div>';
+    row.insertCell().textContent=integer(s.day_original_actors);
+    row.insertCell().textContent=integer(s.flagged);
+  }
+  $("station").value=selected.station;
+}
+const W=512,H=256,N=W*H;
+async function unpack(encoded){
+  const compressed=Uint8Array.from(atob(encoded),ch=>ch.charCodeAt(0));
+  const stream=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const a=new Uint8Array(await new Response(stream).arrayBuffer());
+  if(a.length!==3*N)throw Error("Incomplete review range");
+  const mm=new Uint32Array(N);
+  for(let i=0;i<N;i++)mm[i]=a[i]+256*a[N+i]+65536*a[2*N+i];
+  return mm;
+}
+function spread(depth){
+  const result=[new Int32Array(N),new Int32Array(N)];
+  for(let i=0;i<N;i++){
+    let valid=true;
+    for(let side=0;side<2;side++){
+      let lo=Infinity,hi=0;
+      for(let c=0;c<4;c++){const d=depth[c][side][i];lo=Math.min(lo,d);hi=Math.max(hi,d)}
+      if(!lo)valid=false;
+      result[side][i]=hi-lo;
+    }
+    if(!valid)result[0][i]=result[1][i]=-1;
+  }
+  return result;
+}
+async function photo(encoded){
+  const img=new Image();img.src="data:image/webp;base64,"+encoded;await img.decode();return img;
+}
+function raster(values,shadow,reference){
+  const canvas=document.createElement("canvas");
+  canvas.width=W;canvas.height=H;
+  const ctx=canvas.getContext("2d");
+  if(shadow)ctx.drawImage(shadow,0,0,W,H);
+  const img=ctx.getImageData(0,0,W,H),d=img.data;
+  const colors=[[37,21,76],[53,75,136],[27,147,143],[125,211,110],[255,235,133]];
+  for(let i=0;i<N;i++){
+    let v=values[i],j=4*i;
+    if(shadow){
+      const gray=25+(d[j]+d[j+1]+d[j+2])*.17;
+      if(reference){
+        const old=reference[i];
+        let color;
+        if(old&&!v)color=[252,185,78];
+        else if(v&&!old)color=[150,161,255];
+        else if(v-old>250)color=[45,234,194];
+        else if(old-v>250)color=[255,111,133];
+        if(color)d.set(color,j);
+        else{d[j]=gray*.88;d[j+1]=gray;d[j+2]=gray*1.04}
+      }
+      else if(v<0){d[j]=11;d[j+1]=15;d[j+2]=18}
+      else if(v>1000){d[j]=255;d[j+1]=90;d[j+2]=76}
+      else if(v>250){d[j]=253;d[j+1]=187;d[j+2]=74}
+      else{d[j]=gray*.88;d[j+1]=gray;d[j+2]=gray*1.04}
+    }else if(v){
+      let q=Math.min(4,4*Math.log1p(v/1000)/Math.log(101)),k=Math.min(3,Math.floor(q)),f=q-k;
+      for(let ch=0;ch<3;ch++)d[j+ch]=colors[k][ch]*(1-f)+colors[k+1][ch]*f;
+    }
+    d[j+3]=255;
+  }
+  ctx.putImageData(img,0,0);
+  return canvas;
+}
+function position(e,cv){
+  const r=cv.getBoundingClientRect();
+  return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];
+}
+function probe(x=.5,y=.5){
+  if(!current)return;
+  const i=Math.floor(wrap(cx+(x-.5)/z)*W)%W,j=clamp(Math.floor((cy+(y-.5)/z)*H),0,H-1);
+  const idx=j*W+i;
+  const [a,b]=current.values.map(field=>field[idx]);
+  const valid=d=>mode===2?d>=0:d>0;
+  const val=d=>valid(d)?(d/1000).toFixed(2)+" m":"No return";
+  const readout=mode===2?"Spread ":"";
+  [a,b].forEach((v,n)=>{
+    distances[n].textContent=readout+(mode===2&&!valid(v)?"Outside shared area":val(v));
+    const mark=marks[n];
+    mark.style.display="block";mark.style.left=(100*x)+"%";mark.style.top=(100*y)+"%";
+  });
+  const delta=valid(a)&&valid(b)?((b-a>0?"+":"")+((b-a)/1000).toFixed(2)+" m"):"—";
+  $("probe").textContent="Sample ("+(8*i+4)+", "+(8*j+4)+")  ·  Static − original  "+delta;
+}
+function draw(){
+  if(!current)return;
+  cy=clamp(cy,.5/z,1-.5/z);
+  cx=wrap(cx);
+  for(const [index,cv] of canvases.entries()){
+    const w=clamp(Math.round(cv.getBoundingClientRect().width*window.devicePixelRatio),640,2048);
+    if(cv.width!==w){cv.width=w;cv.height=Math.round(w/2)}
+    const dc=cv.getContext("2d");
+    dc.imageSmoothingEnabled=mode===0;
+    for(let s=-1;s<=1;s++)dc.drawImage(current.sources[index],Math.round((.5+(s-cx)*z)*w),(.5-cy*z)*cv.height,w*z+.5,cv.height*z);
+  }
+  $("zoom").textContent=z.toFixed(1)+"×";
+  $("in").disabled=z>=6;$("out").disabled=z<=1;
+  probe();
+}
+function changeZoom(factor,x=.5,y=.5){
+  const prev=z;z=clamp(z*factor,1,6);
+  cx+=(x-.5)*(1/prev-1/z);cy+=(y-.5)*(1/prev-1/z);
+  draw();
+  probe(x,y);
+}
+function fit(){cx=cy=.5;z=1;draw()}
+function focusChange(introduced=false){
+  if(!content||!current)return;
+  // Find a dense patch of changed, nearby returns, wrapping horizontally across the seam.
+  let best=0, point=[.5,.5];
+  const [a,b]=current.values;
+  for(let j=mode===2?9:55;j<H-12;j+=3)for(let i=0;i<W;i+=3){
+    let score=0;
+    for(let y=-8;y<=8;y+=2)for(let x=-8;x<=8;x+=2){
+      const t=(j+y)*W+((i+x+W)%W);
+      if(mode===2 && introduced)score+=(b[t]>1000&&a[t]>=0&&a[t]<=1000)?1:0;
+      else if(mode===2)score+=(a[t]>1000&&b[t]>=0&&b[t]<=250)?1:0;
+      else if(a[t]>0&&b[t]>a[t]+600&&a[t]<60000)score+=1/(1+a[t]/12000);
+    }
+    if(score>best){best=score;point=[i/W,j/H]}
+  }
+  if(best===0){fit();return}
+  [cx,cy]=point;z=2.1;draw();
+}
+const groupState=(id,value)=>[...$(id).children].forEach((b,i)=>b.setAttribute("aria-pressed",i===value));
+function textForFrame(row){
+  const s=selected;
+  $("oldTime").textContent=mode===2?"All four conditions":row.old_clock+" · "+labels[condition];
+  $("newTime").textContent=mode===2?"All four conditions":row.new_clock+" · "+labels[condition];
+  const key=color=>'<i class="key" style="background:'+color+'"></i>';
+  $("legend").innerHTML=[
+    "Drag to pan both views · Scroll to zoom · Point to compare range",
+    'Log range &nbsp; 0 m <i class="ramp"></i> 100+ m &nbsp; · &nbsp; Black is invalid',
+    "Spread"+key("#68777b")+"≤25 cm"+key("#fdbb4a")+"&gt;25 cm to 1 m"+key("#ff5a4c")+"&gt;1 m"+key("#0b0f12")+"Unshared",
+    "Change"+key("#2deac2")+"&gt;25 cm farther"+key("#ff6f85")+"&gt;25 cm closer"+key("#fcb94e")+"Lost return"+key("#96a1ff")+"New return"
+  ][mode];
+  const field=(label,value)=>'<div><span>'+label+'</span><strong>'+value+'</strong></div>';
+  $("selected").innerHTML=field("Station spread over 1 m",fraction(s,"original")+" → "+fraction(s,"static"))+
+    field("Shared across eight views",pct(s.shared,s.rays))+
+    (mode===3?field("Lost return",integer(row.lost_return)+" rays")+field("New return",integer(row.new_return)+" rays"):
+     mode===2?field("No longer over 1 m",integer(s.resolved_1000mm)+" rays")+field("Newly over 1 m",integer(s.introduced_1000mm)+" rays"):
+    field("Static range >1 m farther",pct(row.farther_1m,row.shared))+field("Static actor flags",integer(row.flagged_pixels)+" samples"));
+  const files=$("links");files.replaceChildren();
+  for(const [name,path] of [["Original",report.original_root+"/"+row.original+"/"],["Static",row.station+"/"+row.condition+"/"]]){
+    const title=document.createElement("span");title.textContent=name+"  ";files.append(title);
+    for(const [text,file] of [["RGB","panorama.jxl"],["Range","range_m.jxl"],["Metadata","capture.json"]]){
+      const link=document.createElement("a");
+      link.textContent=text;link.href=path+file;link.target="_blank";link.rel="noopener";files.append(link);
+    }
+  }
+  files.hidden=mode===2;
+  $("note").textContent=mode===2?"Shading uses daylight RGB. Colors show range spread.":[
+    row.flagged_pixels?"Residual stencil hits · inspect before training":"",
+    row.static_hud_suspect?"Possible repeated minimap in static RGB":"",
+    row.original_hud_suspect?"Possible repeated minimap in original RGB":"",
+    row.old_stitch.includes("pinhole")?"Original RGB uses a legacy projection":""
+  ].filter(Boolean).join(" · ");
+}
+function display(){
+  if(!content)return;
+  const values=mode===2?content.spreads:content.depth[condition];
+  const photos=content.rgb[condition];
+  const sources=mode===0?photos:mode===3?[photos[0],raster(values[1],photos[1],values[0])]:
+    values.map((v,i)=>raster(v,mode===2?content.rgb[0][i]:null));
+  current={sources,values};
+  textForFrame(report.rows.find(r=>r.station===selected.station&&r.condition===conditions[condition]));
+  groupState("weather",condition);groupState("mode",mode);
+  for(const btn of $("weather").children)btn.disabled=mode===2;
+  draw();
+}
+async function choose(id,initial=false){
+  const token=++request;
+  selected=stats.find(r=>r.station===id)||stats[0];
+  roster();
+  content=current=null;
+  $("error").textContent="";
+  $("compare").setAttribute("aria-busy","true");
+  for (const c of canvases)c.getContext("2d").clearRect(0,0,c.width,c.height);
+  for (const d of distances)d.textContent="Loading…";
+  try{
+    const data=JSON.parse($("media-"+selected.station).textContent);
+    const [depth,rgb]=await Promise.all([unpack,photo].map((fn,k)=>
+      Promise.all(data.map(pair=>Promise.all(pair.map(x=>fn(k?x.rgb:x.mm)))))));
+    if(request!==token)return;
+    content={depth,rgb,spreads:spread(depth)};
+    cx=cy=.5;z=1;
+    if(initial){cx=.947;cy=.596;z=1.9}
+    display();
+    $("compare").setAttribute("aria-busy","false");
+  }catch(err){
+    if(token===request)$("error").textContent="Could not open the embedded preview. Use a current browser with gzip decompression. "+err.message;
+    console.error(err);
+  }
+}
+$("prev").onclick=()=>choose(sorted()[($("station").selectedIndex+stats.length-1)%stats.length].station);
+$("next").onclick=()=>choose(sorted()[($("station").selectedIndex+1)%stats.length].station);
+$("station").onchange=e=>choose(e.target.value);
+$("order").onchange=roster;
+$("fit").onclick=fit;$("focus").onclick=()=>focusChange();
+$("in").onclick=()=>changeZoom(1.35);$("out").onclick=()=>changeZoom(1/1.35);
+[...$("weather").children].forEach((b,i)=>b.onclick=()=>{condition=i;display()});
+[...$("mode").children].forEach((b,i)=>b.onclick=()=>{mode=i;display()});
+for(const c of canvases){
+  c.addEventListener("pointerdown",e=>{
+    if(!current)return;
+    c.setPointerCapture(e.pointerId);
+    drag={p:position(e,c),cx,cy};c.classList.add("drag");probe(...drag.p);
+  });
+  c.addEventListener("pointermove",e=>{
+    const [x,y]=position(e,c);
+    if(drag){cx=drag.cx-(x-drag.p[0])/z;cy=drag.cy-(y-drag.p[1])/z;draw()}
+    probe(clamp(x,0,1),clamp(y,0,1));
+  });
+  c.addEventListener("lostpointercapture",()=>{drag=null;c.classList.remove("drag")});
+  c.addEventListener("wheel",e=>{
+    if(!current||e.ctrlKey)return;
+    e.preventDefault();changeZoom(Math.exp(-e.deltaY*.0014),...position(e,c));
+  },{passive:false});
+  c.addEventListener("dblclick",fit);
+}
+window.addEventListener("resize",draw);
+overview();
+choose(selected.station,true);
+</script>
+</html>

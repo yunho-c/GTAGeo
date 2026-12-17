@@ -53,6 +53,9 @@ Level = 'INFO'
 
 [Generation]
 
+# Suppress vehicles and non-player characters during offline map panorama capture.
+StaticScene = false
+
 # Data to extract from each RDC file
 GenerateRGB     = true
 GenerateDepth   = true

@@ -63,18 +63,27 @@ def process_cubemaps(file_path: Path, number_of_cubemaps: int) -> Path | None:
     orientations = CONFIG['Panorama']['PanoramaHeadings'][:number_of_cubemaps]
 
     # Check if the last created file completes the set of cubemaps
-    if not orientations[-1] in file_path:
+    file_path = Path(file_path)
+    base, sep, modality = file_path.stem.rpartition('_')
+    if not sep or not base.endswith(orientations[-1]):
         return None
+    prefix = base.removesuffix(orientations[-1])
 
     # Check if all other cubemaps have been created successfully and save the file paths
     cubemap_file_paths = []
     for orientation in orientations:
-        cubemap_file_path = Path(str(file_path).replace(orientations[-1], orientation))
+        cubemap_file_path = file_path.with_name(f'{prefix}{orientation}_{modality}{file_path.suffix}')
         if cubemap_file_path.exists():
             cubemap_file_paths.append(cubemap_file_path)
         else:
             LOGGER.warning(f'The cubemap file "{cubemap_file_path}" is missing. Panorama can not be created.')
             return None
+
+    pano_file_path = file_path.with_name(f'{prefix}_{modality}{file_path.suffix}')
+    from atlas_rgb import write_if_enabled
+    stitched = write_if_enabled(CONFIG, cubemap_file_paths, pano_file_path)
+    if stitched:
+        return stitched
 
     # Load all cubemaps
     cubemaps = []
@@ -83,7 +92,6 @@ def process_cubemaps(file_path: Path, number_of_cubemaps: int) -> Path | None:
 
     # Stitch the panorama and save it
     pano_size = (2 * cubemaps[0].shape[0], 4 * cubemaps[0].shape[1])
-    pano_file_path = Path(str(cubemap_file_paths[-1]).replace(orientations[-1], ''))
     LOGGER.info(f'Stitching the panorama file "{pano_file_path}".')
     pano = ppt.cubemaps_to_pano(cubemaps, pano_size)
     ppt.save_image(str(pano_file_path), pano)

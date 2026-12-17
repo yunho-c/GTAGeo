@@ -260,6 +260,96 @@ The data generation has been tested on a Windows 10 system running `Grand Theft 
 4. If GTA V is already running, run `Reload()` in the ScriptHookVDotNet console (see [In-Game Controls](#in-game-controls)) to reload the newly compiled script instead of restarting the game.
 
 ### Data Generation
+
+#### Fixed time and weather for map panoramas
+
+Place an optional `capture-conditions.csv` beside the run's `render_targets.csv`. Include one row for every target, including checkpointed targets. The prefix uses the target setting and its zero-based row number. Use 24-hour game time and a weather token from `Random.WeatherTypes`.
+
+```csv
+prefix;time;weather
+urban_0000000;06:30;FOGGY
+urban_0000001;22:00;RAIN
+```
+
+The mod pins the clock while capturing the station and applies the condition to the corresponding overhead view when enabled. For pose-matched ground panoramas, append `camera_x;camera_y;camera_z` to the header and supply the archived world-space camera center on every row. The target CSV still supplies the road coordinates for streaming the scene. Set `Generation.MapPanoramasGroundOnly = true` for ground-only capture.
+
+The O16W production pilot uses `scripts/run_atlas_pilot.py` with the O16W atlas Python environment. It checkpoints by station and condition in `Documents/GTAV/augmentation-pilot-20261211`. After capture, `scripts/review_atlas_pilot.py` verifies the archive and writes the paired viewer and throughput report. The viewer embeds WebP previews for JPEG XL panoramas and links to the archived files.
+
+#### Static map panoramas on O16W
+
+Set `StaticScene = true` under `[Generation]` for offline Story Mode free roam. This is off by default. During map panorama batches, a second script suppresses traffic, parked vehicles and pedestrian spawns on every frame. It also hides loaded vehicles and non-player characters before each view. At the end of the batch it restores visibility for surviving entities. It leaves objects, foliage, water, weather effects, shadows and changes in level of detail outside the suppression checks.
+
+The bounded pilot uses a private build of the atlas runtime. It reads the existing `jxl-d05-mm-v1` catalog on O16W's E drive and matches 32 training stations across sunny daylight, morning fog, evening rain and overcast night. Use the O16W atlas environment with the game closed. The capture command resumes from verified pairs and has no full-atlas option.
+
+```powershell
+$python = '../GTAGeo-O16W/.venv/Scripts/python.exe'
+& $python -u scripts/run_static_pilot.py
+& $python -u scripts/static_daylight_audit.py
+& $python -u scripts/review_static_pilot.py
+```
+
+Open `Documents/GTAV/static-pilot-20261216/review.html` to inspect matched original and static captures. Each static capture keeps only the two [ground atlas media](#ground-atlas-media) JPEG XL panoramas and `capture.json`. Raw depth, source views and six stencil faces are temporary. The checker records an 8-bit histogram and flags stencil values with a low nibble of 1 or 2. It schedules one retry for hits and marks any persistent hits for review. These checks cannot rule out unlabeled objects.
+
+The guard also hides the HUD and radar on every frame. The review screens for a repeated minimap by comparing band-pass luminance in eight 45-degree sectors. The per-capture CSV flags median correlation above 0.02 with a mean product above 0.25 across sector pairs. Treat this empirical test as a visual review aid.
+
+The daylight audit reads the original masks from local storage and the G14W archive over SSH, keeping only counts and hashes. The review checks all poses, clocks, weather, checksums and decoded images. It compares the maximum minus minimum range in millimeters on rays valid in all eight images, counts gains and losses of valid coverage separately, and repeats the analysis without daylight because the original daylight clock varied. Capture intervals and launch-to-shutdown rates come from the session logs in `%LOCALAPPDATA%/GTAGeo/static-pilot-20261216`.
+
+#### Ground atlas media
+
+New pilot and augmentation sessions default to JPEG XL. Install the [libjxl command-line tools](https://github.com/libjxl/libjxl/releases/tag/v0.13.0) (tested with 0.13.0) on the capture machine. Put `cjxl` and `djxl` on PATH or set `GTAGEO_JXL_BIN` to their directory. The O16W installation also checks `%LOCALAPPDATA%/GTAGeo/libjxl/0.13.0/bin`. Set `GTAGEO_ATLAS_FORMAT=legacy` before starting a session to write JPEG and EXR instead. The controller updates the Python stitcher in its private runtime during session preparation. The original daylight atlas and existing captures are left intact.
+
+- `panorama.jxl` is encoded straight from the calibrated 4096 × 2048 stitch with distance 0.5 and effort 7. The temporary perspective views retain the game's capture protocol.
+- `range_m.jxl` stores radial range rounded to the nearest millimeter, with zero reserved for invalid pixels. Lossless Modular at effort 7 stores the low 16 bits above the high 8 bits as two vertically stacked uint16 planes. Decode the 4096 × 4096 grayscale image as raw samples, combine `low | (uint32(high) << 16)` and divide by 1000 for meters **before** resampling. A valid return that would round to zero or exceed 24 bits triggers a float32 `range_m.exr` fallback for that pair. An encoding or readback error stops publication.
+- `capture.json` records hashes, RGB encoding in `rgb_stitch.encoding`, and the metric representation in `range_encoding`. Read the filenames from the record since old and new pairs can coexist. Previous pairs use `panorama.jpg` and `range_m.exr`.
+
+From the repository root, read either format with NumPy and OpenCV. JPEG XL reading requires `djxl`. EXR reading requires an OpenEXR-enabled OpenCV build.
+
+```python
+from scripts.atlas_media import read_pair
+
+bgr, range_m = read_pair("station-00001/0630-foggy")
+rgb = bgr[:, :, ::-1].copy()
+valid = range_m > 0
+```
+
+Run `python -m unittest discover -s tests` for the codec and archive checks. On O16W, `../GTAGeo-O16W/.venv/Scripts/python.exe tests/replay_atlas_media.py station.zip` exercises the private stitch worker, metric reconstruction, publication, local archive, readback and legacy mode in temporary storage. Supply one or more original atlas station ZIPs. The test adapts the old clock and weather fields to the pilot fixture and does not launch GTA.
+
+#### Exporting existing JPEG and EXR pairs
+
+Use `scripts/convert_atlas_media.py` with the EXR-capable interpreter. It reads the original files, validates their hashes, encodes each pair in a temporary directory and verifies it before publishing under a separate output root. The source files, capture records and archive receipts are left in place. The new `capture.json` includes the original hashes under `source_capture`. A restart checks existing outputs and refuses conflicting conversions.
+
+```powershell
+& ../GTAGeo-O16W/.venv/Scripts/python.exe scripts/convert_atlas_media.py $source $export --mode d0.5 --receipts "$run/receipts" --volume O16W-E
+```
+
+Set `$source` to the volume's collection root and `$export` to a separate directory. The receipt tree belongs to the controller. Supply its volume label to process only pairs assigned to the mounted volume. For an independent folder of pairs, omit both receipt arguments. The command prints one JSON record per verified pair and a summary.
+
+The RGB modes are `d0.5`, `d0.25` and `reversible`. The first two decode the old JPEG and re-encode its pixels at effort 7. Reversible mode checks byte-for-byte JPEG recovery. All three use the same millimeter depth encoding and float32 fallback as new captures. These exports do not replace the original receipt catalog.
+
+#### December 11 ground atlas augmentation on O16W
+
+The full run pairs each of the 4,256 verified December stations with 06:30 fog, 18:30 rain and 22:00 overcast. The original daylight images stay in the December atlas. The controller imports the 24 matching pilot pairs and preserves the train/test split and the source associations in `stations.json`. Join on `station_id` to match the original atlas. The numbered station folders are specific to this collection.
+
+The commands below use O16W's local `data/atlas-ops/atlas.py`, signed-off `atlas-20m` runtime, pilot and Python environment. To check progress in PowerShell, run
+
+```powershell
+$run = Join-Path $env:LOCALAPPDATA 'GTAGeo/augmentation-20261211'
+Get-Content -LiteralPath "$run/status.json"
+Get-Content -LiteralPath "$run/events.log" -Tail 10
+```
+
+To pause after the active batch, create an empty `stop-after-batch` file in the run directory. After the controller exits, remove that marker to allow resumption. From the repository root, start or resume the same plan with
+
+```powershell
+& ../GTAGeo-O16W/.venv/Scripts/python.exe -u scripts/run_atlas_augmentation.py
+```
+
+The controller verifies 18 views against the requested clock, weather and camera position, then publishes the [ground atlas media](#ground-atlas-media) under each station and condition. Source views and raw depth exist only during processing. C: holds the queue and up to two recent batches of verified pairs for recovery. The writer checks volume identity and file hashes before issuing a receipt. It tries O16W's E: first, then G14W's `YunhoStrgExt4`, then G14W's E: and stays with the working destination. The Windows archive root is `E:/GTAGeo-data/road-runs/20m/augmentation-20261211`. The Linux root is `/mnt/YunhoStrgExt4/Datasets/GTAGeo-data/road-runs/20m/augmentation-20261211`.
+
+Each `receipts/<station>/<condition>/receipt.json` records the actual volume, relative path and hashes. A final readback of every archived file precedes publication of `catalog/index.json`, `catalog/stations.json` and `catalog/verification.json`. Only `complete.json` in the run directory marks a finished collection.
+
+#### Interactive generation
+
 1. Start the game with all necessary parameters by running the script `generate_data.py`. The script takes no arguments; the GTA V, data, and WBG directories are read from `config.toml`.
 2. Once the game is loaded, start the data generation by pressing the [key](#in-game-controls) corresponding to the desired data generation mode. If a `current location` mode was selected, the data will only be generated for the current location. If a `map-based locations` mode was selected, the data will be generated for all locations in the `render_targets.csv` file for which `rendered` is set to `false`. If a `random locations` mode is selected, the data will be generated for `NumberOfRandomLocations` random locations, as set in the `[Random]` section of `config.toml`.
 

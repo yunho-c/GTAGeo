@@ -1,0 +1,63 @@
+--- a/mod/DataGenerator.cs
++++ b/mod/DataGenerator.cs
+@@ -96,6 +96,7 @@
+     {
+         public bool ExportOpenCVCameras { get; set; }
+         public bool MapPanoramasGroundOnly { get; set; }
++        public bool StaticScene { get; set; }
+         public bool GenerateRGB { get; set; }
+         public bool GenerateDepth { get; set; }
+         public bool GenerateStencil { get; set; }
+@@ -1248,6 +1249,7 @@
+             // Iterate over the views, set the headings and camera rotations, and render the views
+             for (int i = 0; i < numberOfViews; i++)
+             {
++                StaticSceneGuard.BeforeView();
+                 string heading = GlobalConfig.Config.Panorama.PanoramaHeadings[i];
+                 Rotation rot = GlobalConfig.Config.PanoramaRotations[i];
+                 Vector3 cameraRotation = new Vector3(rot.X, rot.Y, rot.Z);
+@@ -1255,7 +1257,9 @@
+                 int? turnSettleMs = i == 0 ? null : GlobalConfig.Config.Generation.PanoramaTurnSettleMs;
+                 bool directRgb = !waitForDepthStencil && GlobalConfig.Config.Generation.DirectPanoramaRgb;
+                 RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil, turnSettleMs, pending, directRgb, waitForDepthStencil);
+-            }
++                StaticSceneGuard.AfterView();
++            }
++            StaticSceneGuard.FinishStation(dataPath, fileName);
+         }
+ 
+         private static void RenderDroneViews(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? buildingPositionOrNull)
+@@ -1546,6 +1550,7 @@
+                     if (groundView != GroundViewOption.None)
+                     {
+                         // Set the time and weather
++                        if (mapPanorama && GlobalConfig.Config.Generation.StaticScene) StaticSceneGuard.BeginStation();
+                         if (conditions != null) conditions.Apply(fileName, gameState);
+                         else PrepareCaptureEnvironment(gameState, overhead: false, overlapTeleport: overlapEnvironment);
+ 
+@@ -1558,6 +1563,7 @@
+                         }
+                         else if (location == LocationOption.Random) randomRotation = GameData.TeleportPlayerRandom(gameState);
+ 
++                        StaticSceneGuard.AfterTeleport();
+                         // Enable scene freeze
+                         gameState.EnableFreeze();
+ 
+@@ -1648,6 +1654,7 @@
+                 }
+                 finally
+                 {
++                    StaticSceneGuard.Stop();
+                     conditions?.Release();
+                     gameState.DisableNoClip();
+                     gameState.DisableFpv();
+--- a/mod/DataGeneration.csproj
++++ b/mod/DataGeneration.csproj
+@@ -88,6 +88,7 @@
+   <ItemGroup>
+     <Compile Include="DataGenerator.cs" />
+     <Compile Include="CaptureConditions.cs" />
++    <Compile Include="StaticSceneGuard.cs" />
+     <Compile Include="Properties\AssemblyInfo.cs" />
+     <Compile Include="RenderDoc.cs" />
+     <Compile Include="RenderDocHeader.cs" />

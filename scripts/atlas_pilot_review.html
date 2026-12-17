@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>O16W panorama pilot</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111617;color:#edf2f1;font:15px/1.5 "Segoe UI",sans-serif}
+main{max-width:1660px;margin:auto;padding:clamp(16px,3vw,48px)}h1{margin:0;font-size:clamp(24px,3vw,42px)}
+p{color:#bac8c7;margin:4px 0 18px}nav,.pair{display:flex;gap:16px;flex-wrap:wrap}nav{margin:20px 0}
+label{display:grid;gap:4px;color:#bac8c7}select{color:#edf2f1;background:#1e292b;border:1px solid #58696a;border-radius:5px;padding:8px;font:inherit}
+figure{margin:0;flex:1 1 min(480px,100%);min-width:0}figcaption{font-weight:600;margin-bottom:8px}img{width:100%;height:auto;aspect-ratio:2;display:block;background:#080b0c}
+footer{margin-top:24px;color:#bac8c7}a{color:#9edcd3}#legend[hidden]{display:none}.ramp{display:inline-block;width:110px;height:.8em;background:linear-gradient(90deg,#440154,#3b528b,#21918c,#5ec962,#fde725)}
+</style>
+<main><h1>O16W panorama pilot</h1><p>8 training stations · 16 conditions · __RATE__ verified panoramas/hour in the final session, including startup</p>
+<nav><label>Station<select id="station"></select></label><label>Time<select id="clock"></select></label>
+<label>Weather<select id="weather"></select></label><label>View<select id="mode"><option>RGB</option><option>Metric range</option></select></label></nav>
+<p id="info"></p><div class="pair"><figure><figcaption>Sunny control · 11:00</figcaption><a id="leftLink"><img id="left" alt="Sunny control panorama"></a></figure>
+<figure><figcaption id="rightTitle"></figcaption><a id="rightLink"><img id="right" alt="Selected condition panorama"></a></figure></div>
+<p id="legend" hidden>Radial range in metres · 0 <span class="ramp"></span> 200+ · logarithmic scale · black indicates no return. Select a preview to open its full-resolution EXR.</p>
+<footer><a href="pilot-summary.json">Throughput and pose checks</a> · <a href="manifest.json">Station and condition manifest</a> · <a id="metadata">Selected capture metadata</a></footer></main>
+<script>
+const rows=__CAPTURES__;
+const field=id=>document.getElementById(id);
+function options(id,values){for(const [value,label] of values)field(id).add(new Option(label,value))}
+const stations=new Map(rows.map(r=>[r.station,r.road+" · "+r.id]));
+options("station",stations);
+options("clock",["06:30","11:00","18:30","22:00"].map(v=>[v,v]));
+options("weather",["EXTRASUNNY","OVERCAST","RAIN","FOGGY"].map(v=>[v,v]));
+field("clock").value="18:30";field("weather").value="RAIN";
+function show(){
+ const rowsHere=rows.filter(r=>r.station===field("station").value);
+ const base=rowsHere.find(r=>r.condition==="1100-extrasunny");
+ const variant=rowsHere.find(r=>r.clock===field("clock").value&&r.weather===field("weather").value);
+ const metric=field("mode").value==="Metric range";
+ for(const [id,r] of [["left",base],["right",variant]]){
+   const dir=r.station+"/"+r.condition+"/";
+   field(id).src=metric?r.depth:(r.preview || dir+r.rgbName);
+   field(id+"Link").href=dir+(metric?r.rangeName:r.rgbName);
+ }
+ field("rightTitle").textContent=variant.clock+" · "+variant.weather;
+ field("info").textContent=variant.road+" · "+variant.id+" · "+variant.pose.toFixed(3)+" m from the December camera position";
+ field("metadata").href=variant.station+"/"+variant.condition+"/capture.json";
+ field("legend").hidden=!metric;
+}
+document.querySelectorAll("select").forEach(e=>e.addEventListener("change",show));show();
+</script></html>

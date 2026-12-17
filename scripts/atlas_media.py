@@ -93,14 +93,18 @@ def pack_range(meters):
     return np.vstack(((mm & 65535).astype(np.uint16), (mm >> 16).astype(np.uint16)))
 
 
-def unpack_range(planes):
+def unpack_range_mm(planes):
+    """Recover the exact integer samples before conversion to floating-point meters."""
     if (planes.dtype != np.uint16 or planes.ndim != 2 or not planes.size or planes.shape[0] % 2):
         raise ValueError("Expected two stacked uint16 range planes")
     low, high = np.vsplit(planes, 2)
     if high.max() > 255:
         raise ValueError("Invalid upper byte of mm24 range")
-    mm = low.astype(np.uint32) | (high.astype(np.uint32) << 16)
-    return mm.astype(np.float32) / np.float32(1000)
+    return low.astype(np.int32) | (high.astype(np.int32) << 16)
+
+
+def unpack_range(planes):
+    return unpack_range_mm(planes).astype(np.float32) / np.float32(1000)
 
 
 def write_range(path, meters):
@@ -150,6 +154,19 @@ def _read_exr(path):
         raise ValueError(f"Cannot decode {path}. Install OpenEXR for the Y-channel reader.") from exc
     with OpenEXR.File(str(path)) as image:
         return image.channels()["Y"].pixels
+
+
+def read_range_mm(directory, record=None):
+    """Read native mm24 JPEG XL into signed integers for exact range differences."""
+    directory = Path(directory)
+    if record is None:
+        record = json.loads((directory / "capture.json").read_text(encoding="utf-8-sig"))
+    if media_names(record) != JXL:
+        raise ValueError(f"Expected native mm24 range in {directory}")
+    mm = unpack_range_mm(_decode((directory / JXL[1]).read_bytes(), "pgm"))
+    if mm.shape != (2048,4096) or np.count_nonzero(mm) != record["range_positive"]:
+        raise ValueError(f"Invalid dimensions or validity count in {directory}")
+    return mm
 
 
 def read_range(directory, record=None):
