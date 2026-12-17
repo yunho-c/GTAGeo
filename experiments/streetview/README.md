@@ -2,18 +2,38 @@
 
 [Open the local gallery](../../data/streetview-10/index.html) after building it. Choose **View in 3D** on a station. The gallery runs offline in a browser with WebGL 2 and gzip decompression support. Keep the collection directory together when moving it. All generated files stay under the local data directory.
 
+The camera stays in place across mode changes. Use **1–6** to compare the same view.
+
+| Mode | What you see |
+|---|---|
+| 1 · Geometry | Original indexed PLY with vertex normals computed from its triangles, under neutral lighting. |
+| 2 · Authored normals | Same triangles with the extracted vertex normals. Invalid normals fall back to the computed ones. |
+| 3 · Surface detail | Neutral shading with the GLB's authored normals, tangents, normal maps and cutout masks. Diffuse color is suppressed. |
+| 4 · Height | Grayscale height maps, dark to light from low to high. Teal marks surfaces without a usable map. |
+| 5 · Displacement | Experimental vertex offsets on a subdivided preview of the mapped surfaces. |
+| 6 · Textured | GLB preview with color, normal maps and cutout masks. |
+
 | Control | Effect |
 |---|---|
-| Mesh | Shows the full indexed PLY in neutral lighting, with no textures or vertex colors. |
-| Wireframe | Draws triangle edges over the shaded surface. |
-| Textured | Loads the GLB preview, including cutout masks and normal maps. |
+| Wireframe or W | Toggle triangle edges in any mode. In Displacement the overlay follows the displaced triangles. |
+| Find surface, Next surface | Inspect a mapped group close up. Distinct maps come first. |
+| Mapped only | Hide surrounding geometry in Height and Displacement. Find surface enables this temporarily if other geometry blocks the target. |
+| Strength, Flat, 1× | Vary displacement from −2× to +2×, restore the original geometry, or return to the trial strength. Scene peak reports the largest absolute offset in the preview. |
 | Street view | Returns to the capture centre and the direction used for the Blender preview. |
 | Overview | Fits the station geometry into an elevated view. |
 | Drag, right-drag, scroll | Orbit, pan and zoom. On touch screens use one finger to orbit and two to pan or pinch. |
-| Double-click | Focus on a surface. The pick uses the solid mesh. |
-| R, left or right arrow, Escape | Reset the current camera, switch stations or close the viewer. |
+| Double-click | Focus on a triangle. Picking uses solid triangles even where a cutout is transparent. |
+| R, left or right arrow, Escape | Reset the current camera, switch stations or close the viewer. The arrow keys adjust the slider when it has focus. |
 
-The camera stays in place across shading changes. Vegetation and fences can look solid in Mesh and Wireframe because those modes show the triangles that carry the masks. Whole triangles crossing the 45 m search boundary can extend past it. Open ends are expected.
+Vegetation and fences can look solid in the geometry views because they show the triangles that carry the masks. Whole triangles crossing the 45 m search boundary can extend past it. Open ends are expected.
+
+## Inspecting height and displacement
+
+For a quick comparison, open Vinewood Blvd, press **4**, choose **Find surface**, then press **5**. Compare **Flat** and **1×** on the palm trunk. Try Integrity Way for masonry and Popular St for the rail bed. Across the ten stations, 70 material groups in nine scenes have usable single-layer grayscale height maps. Buccaneer Way has none, so both inspection modes display the authored surface and disable displacement.
+
+The preview follows the [mesh detail experiment](../mesh_detail/analyze.py). It samples the original scalar maps bilinearly at repeating UV0 coordinates. Each vertex moves along its interpolated unit normal by `strength × heightScale × (sample − midpoint)`. The midpoint is `−heightBias` for DPM and `0.5` for PXM. Negative strength reverses the direction. At zero the viewer switches back to the original triangles and authored normals.
+
+The generator shares edge midpoints within each indexed patch and adds finer triangles near the inspection points. Resolution varies with the triangle budget. The trial scale is uncalibrated and gaps can open at material or UV seams. Treat the relief as a visual experiment. All reference geometry, downloads, range maps and depth metrics stay unchanged.
 
 ## Update an existing gallery
 
@@ -26,7 +46,9 @@ npm --prefix experiments/streetview run bundle
 & $python -m experiments.streetview.gallery data\streetview-10
 ~~~
 
-The generator checks the station associations and source mesh hashes, then writes `index.html` and `viewer/`. Run the bundle command again after editing JavaScript. Use `--refresh` to rebuild cached preview assets after changing the encoder. Preview data uses separate local scripts for the mesh and textured model so the gallery works from a file URL without a server. A scene loads on selection. Only Textured mode requests the image data. The preview limits each image to 768 pixels on its longest side. The downloadable GLB keeps its original images.
+The generator checks station associations, source hashes, PLY vertex order and winding, then writes `index.html` and `viewer/`. Run the bundle command again after editing JavaScript. Use `--refresh` to rebuild cached preview assets after changing the encoder.
+
+Each scene loads on selection. The browser requests the PLY, normals, height data and displacement preview separately as needed. Surface detail and Textured share a GLB preview with images limited to 768 pixels on the longest side. Height uses the full decoded scalar maps. The downloadable GLB keeps its original images. All preview data uses local scripts so the gallery works from a file URL without a server.
 
 ## Reproduce the collection
 
@@ -46,7 +68,7 @@ The collector verifies the station IDs, distinct centres, original image checksu
 
 ## Tests
 
-The Python tests use synthetic data. The browser test requires a built gallery and Playwright Chromium. It opens the local page with networking disabled and checks each scene, all three shading modes, camera controls, navigation and a narrow screen.
+The Python tests use synthetic data to check attribute alignment, height sampling, subdivision and source integrity. The browser test requires a built gallery and Playwright Chromium. It opens the local page with networking disabled and checks each scene, all six modes, wireframe, displacement and its zero setting, camera controls, navigation and a narrow screen.
 
 ~~~powershell
 & $python -m unittest experiments.streetview.test_gallery

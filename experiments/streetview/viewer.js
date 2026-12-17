@@ -3,6 +3,7 @@ import * as THREE from "three"
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js"
 import { PLYLoader } from "three/addons/loaders/PLYLoader.js"
+import { geometryMesh, authoredMesh, detailMesh, heightMeshes, reliefMesh } from "./inspection.js"
 
 const cards = Array.from(document.querySelectorAll(".photo"))
 const dialog = document.querySelector("dialog")
@@ -10,13 +11,15 @@ const canvas = dialog.querySelector("canvas")
 const message = dialog.querySelector(".message")
 const modes = dialog.querySelectorAll("[data-mode]")
 const byId = id => document.getElementById(id)
+const slider = byId("strength")
+const isolate = byId("isolate")
 const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(45, 1, 0.035, 1500)
 const sun = new THREE.DirectionalLight(0xfff4df, 2.6)
-const fill = new THREE.DirectionalLight(0xddeaff, 0.95)
+const fill = new THREE.DirectionalLight(0xe9f3ff, 1.55)
 const ray = new THREE.Raycaster()
-let controls, renderer, current, frame
-let mode = "mesh"
+let controls, renderer, current, frame, sliderFrame
+let mode = "geometry", wire = false
 
 function status(text = "") {
   message.textContent = text
@@ -28,7 +31,10 @@ function draw() {
   if (frame || !current || !renderer) return
   frame = requestAnimationFrame(() => {
     frame = null
-    if (current) renderer.render(scene, camera)
+    if (!current) return
+    // Raking light follows the camera so relief remains visible in shaded areas.
+    fill.position.set(-1, .6, .5).applyQuaternion(camera.quaternion)
+    renderer.render(scene, camera)
   })
 }
 
@@ -46,7 +52,7 @@ function init() {
   sun.shadow.camera.updateProjectionMatrix()
   sun.shadow.normalBias = 0.032
   sun.shadow.bias = -0.00014
-  scene.add(new THREE.HemisphereLight(0xecf5ff, 0xd2d2cd, 1.23), sun, fill)
+  scene.add(new THREE.HemisphereLight(0xecf5ff, 0xd2d2cd, 1), sun, fill)
   controls = new OrbitControls(camera, canvas)
   controls.minDistance = 0.12
   controls.maxDistance = 700
@@ -72,7 +78,7 @@ function resize() {
 
 function intersection(point) {
   ray.setFromCamera(point, camera)
-  return ray.intersectObject(current.mesh.children[0], false).find(hit => hit.distance > 0.12)
+  return ray.intersectObjects(current.picking || [current.mesh], false).find(hit => hit.distance > 0.12)
 }
 
 // Fit all actual vertices, including long triangles crossing the extraction radius.
@@ -102,18 +108,52 @@ function overview(geometry) {
 
 function position(view) {
   if (!current?.mesh) return
+  if (view === "patch") return focusPatch(current.patch)
   current.view = view
+  current.patch = -1
+  if (current.autoIsolate) {
+    current.autoIsolate = isolate.checked = false
+    paint()
+  }
+  updateInspection()
   if (view === "overview") {
-    overview(current.mesh.children[0].geometry)
+    overview(current.mesh.geometry)
   } else {
     camera.position.set(0, 0, 0)
     camera.lookAt(current.forward)
     camera.updateMatrixWorld()
     // Orbit around the subject, even when the rest of the scene is behind the camera.
-    const hit = intersection(new THREE.Vector2())
+    ray.setFromCamera(new THREE.Vector2(), camera)
+    const hit = ray.intersectObject(current.mesh, false).find(hit => hit.distance > .12)
     controls.target.copy(current.forward).multiplyScalar(Math.min(hit?.distance ?? 12, 45))
   }
   controls.update()
+  draw()
+}
+
+function focusPatch(index) {
+  const state = current
+  if (!state?.patches) return
+  state.patch = index % state.patches.length
+  state.view = "patch"
+  const p = state.patches[state.patch]
+  const { target, direction, distance } = p.frame
+  const sight = new THREE.Raycaster(target, direction, .0005, distance)
+  // Some mapped groups sit immediately behind opaque trim or foliage cards.
+  // Reveal those surfaces temporarily, preserving a manual isolation choice.
+  if (usesHeight() && (!isolate.checked || state.autoIsolate)) {
+    const obstruction = sight.intersectObject(state.context, false)[0]
+    state.autoIsolate = obstruction?.distance < .65
+    if (isolate.checked !== state.autoIsolate) {
+      isolate.checked = state.autoIsolate
+      paint()
+    }
+  }
+  const hit = sight.intersectObject(isolate.checked ? state.flat : state.mesh, false)[0]
+  controls.target.copy(target)
+  camera.position.copy(target).addScaledVector(direction, hit && hit.distance > .65 ? .85 * hit.distance : distance)
+  controls.update()
+  updateInspection()
   draw()
 }
 
@@ -151,22 +191,6 @@ async function bytes(url) {
   }
 }
 
-function clay(buffer) {
-  const geometry = new PLYLoader().parse(buffer)
-  geometry.rotateX(-Math.PI / 2) // GTA Z up → glTF Y up
-  geometry.computeVertexNormals()
-  geometry.computeBoundingBox()
-  const solid = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-    color: 0xc9cdce, roughness: 0.89, side: THREE.DoubleSide,
-    polygonOffsetFactor: 1, polygonOffsetUnits: 1,
-  }))
-  solid.castShadow = solid.receiveShadow = true
-  const edges = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-    wireframe: true, color: 0x0b393a, transparent: true, opacity: 0.78, depthWrite: false,
-  }))
-  return new THREE.Group().add(solid, edges)
-}
-
 function release(root) {
   if (!root) return
   root.removeFromParent()
@@ -186,52 +210,164 @@ function release(root) {
 }
 
 function clear() {
-  release(current?.mesh)
-  release(current?.textured)
+  release(current?.root)
   renderer?.renderLists.dispose()
   current = null
+  byId("inspection").hidden = true
+  delete dialog.dataset.rendered
 }
 
-async function loadTextures(state) {
-  state.loading = true
-  try {
-    const buffer = await bytes(state.path + "textured.js")
-    if (current !== state) return
+function install(state, layers) {
+  for (const [name, layer] of Object.entries(layers)) {
+    layer.visible = false
+    state.root.add(layer)
+    state[name] = layer
+  }
+}
+
+async function loadLayer(state, layer) {
+  if (layer === "detail") {
+    await ensure(state, "textured")
+    if (current === state) install(state, { detail: detailMesh(state.textured) })
+    return
+  }
+  if (layer === "height") await ensure(state, "authored")
+  if (layer === "displacement") await ensure(state, "height")
+  if (current !== state) return
+  const buffer = await bytes(state.path + (layer === "authored" ? "normals" : layer) + ".js")
+  if (current !== state) return
+  if (layer === "authored") {
+    install(state, { authored: authoredMesh(state.mesh.geometry, buffer) })
+  } else if (layer === "height") {
+    const { patches, ...layers } = heightMeshes(state.authored.geometry, buffer)
+    state.patches = patches
+    install(state, layers)
+  } else if (layer === "displacement") {
+    state.relief = reliefMesh(buffer)
+    install(state, { displacement: state.relief.mesh })
+  } else {
     const model = (await new GLTFLoader().parseAsync(buffer, "")).scene
     if (current !== state) return release(model)
     model.traverse(obj => {
       if (obj.isMesh) obj.castShadow = obj.receiveShadow = true
     })
-    state.textured = model
-    scene.add(model)
-    showMode()
-  } catch (error) {
-    if (current !== state) return
-    console.error(error)
-    if (mode === "textured") {
-      showMode("mesh")
-      status("Texture preview unavailable. Showing the mesh. Try Textured again or open the GLB.")
-    }
-  } finally {
-    state.loading = false
+    install(state, { textured: model })
   }
 }
 
-function showMode(next = mode) {
-  mode = next
-  for (const button of modes) button.setAttribute("aria-pressed", button.dataset.mode === mode)
-  if (!current?.mesh) return
-  const wire = mode === "wire"
-  const textured = mode === "textured"
-  current.mesh.visible = !(textured && current.textured)
-  current.mesh.children[0].material.polygonOffset = wire
-  current.mesh.children[1].visible = wire
-  if (current.textured) current.textured.visible = textured
-  const waiting = textured && !current.textured
-  status(waiting ? "Loading textures…" : "")
-  if (waiting && !current.loading) loadTextures(current)
+// Switching modes during decoding shares work without changing the active mode.
+function ensure(state, layer) {
+  if (!state.loads.has(layer)) {
+    state.loads.set(layer, loadLayer(state, layer).catch(error => {
+      state.loads.delete(layer)
+      throw error
+    }))
+  }
+  return state.loads.get(layer)
+}
+
+function usesHeight() {
+  return mode === "height" || mode === "displacement"
+}
+
+function updateInspection() {
+  const state = current
+  const shown = usesHeight() && state?.rendered === mode
+  byId("inspection").hidden = !shown
+  if (!shown) return
+  const available = !!state.patches?.length
+  byId("legend").hidden = mode !== "height" || !available
+  byId("adjust").hidden = mode !== "displacement"
+  byId("inspect-tools").hidden = !available
+  byId("unavailable").hidden = available
+  for (const id of ["strength", "flat", "unity", "focus", "isolate"]) byId(id).disabled = !available
+  const scale = slider.valueAsNumber
+  byId("factor").value = available ? scale.toFixed(2) + "×" : "—"
+  byId("peak").hidden = mode !== "displacement"
+  if (state.relief) byId("peak").textContent = "Scene peak " + Math.round(Math.abs(scale) * state.relief.peak * 1000) + " mm"
+  if (!available) return
+  const patch = state.patches[state.patch]
+  const n = state.patches.length
+  byId("focus").querySelector("span").textContent = !patch ? "Find surface" : n > 1 ? "Next surface" : "Recenter"
+  byId("patch-info").textContent = patch ? (state.patch + 1) + " / " + n + " · " + patch.sampler :
+    n + (n === 1 ? " mapped group" : " mapped groups")
+  byId("patch-info").title = patch ? patch.asset + " · " + patch.sampler : ""
+}
+
+function paint() {
+  const s = current
+  if (!s?.mesh || s.rendered !== mode) return
+  for (const layer of s.root.children) layer.visible = false
+  let active = [mode === "geometry" ? s.mesh : s[mode]]
+  if (usesHeight()) {
+    if (!s.patches) {
+      active = [s.authored]
+    } else if (mode === "displacement" && slider.valueAsNumber === 0) {
+      active = [isolate.checked ? s.flat : s.authored]
+    } else {
+      if (mode === "displacement") s.relief.displace(slider.valueAsNumber)
+      if (!isolate.checked) active.push(mode === "height" ? s.context : s.rest)
+    }
+  }
+  for (const layer of active) {
+    layer.visible = true
+    layer.traverse(obj => {
+      if (!obj.isMesh) return
+      for (const mat of [obj.material].flat()) {
+        mat.polygonOffset = wire
+        mat.polygonOffsetFactor = mat.polygonOffsetUnits = 1
+      }
+    })
+  }
+  // The textured exports retain the exact PLY positions and triangle winding.
+  s.picking = active[0].isMesh ? active : [s.mesh]
+  if (wire) {
+    s.picking.forEach((obj, i) => {
+      if (!s.lines[i]) {
+        const line = new THREE.Mesh(obj.geometry, new THREE.MeshBasicMaterial({
+          wireframe: true, color: 0x0b393a, transparent: true, opacity: .8, depthWrite: false,
+        }))
+        s.lines.push(line)
+        s.root.add(line)
+      }
+      s.lines[i].geometry = obj.geometry
+      s.lines[i].visible = true
+    })
+  }
+  updateInspection()
   renderer.shadowMap.needsUpdate = true
   draw()
+}
+
+async function showMode(next = mode) {
+  mode = next
+  const state = current
+  for (const button of modes) button.setAttribute("aria-pressed", button.dataset.mode === mode)
+  byId("wire").setAttribute("aria-pressed", wire)
+  if (!state?.mesh) return
+  const layer = next === "geometry" ? "mesh" : (usesHeight() && !state.hasHeight ? "authored" : next)
+  try {
+    if (!state[layer]) {
+      delete dialog.dataset.rendered
+      byId("inspection").hidden = true
+      status("Loading " + modesByName(next).textContent.toLowerCase() + "…")
+      await ensure(state, layer)
+    }
+    if (current !== state || mode !== next) return
+    state.rendered = mode
+    dialog.dataset.rendered = mode
+    status()
+    paint()
+  } catch (error) {
+    if (current !== state || mode !== next) return
+    console.error(error)
+    if (mode !== "geometry") showMode("geometry")
+    status("Could not display " + modesByName(next).textContent + ". Try again or download the GLB.")
+  }
+}
+
+function modesByName(name) {
+  return dialog.querySelector('[data-mode="' + name + '"]')
 }
 
 async function openScene(index) {
@@ -242,11 +378,14 @@ async function openScene(index) {
   const pitch = THREE.MathUtils.degToRad(Number(data.pitch))
   const state = {
     index, path: "viewer/" + data.model + "/", lens: Number(data.lens),
+    root: new THREE.Group(), loads: new Map(), lines: [], patch: -1, hasHeight: Number(data.patches) > 0,
     forward: new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw)*Math.cos(pitch)),
   }
   current = state
+  scene.add(state.root)
+  isolate.checked = false
   byId("scene-name").textContent = data.road
-  byId("count").textContent = Number(data.triangles).toLocaleString("en-US") + " triangles"
+  byId("count").textContent = Number(data.triangles).toLocaleString("en-US") + " source triangles"
   byId("progress").textContent = (index + 1) + " / " + cards.length
   const link = card.closest("article").querySelector('a[download$=".glb"]')
   byId("download").href = link.href
@@ -263,12 +402,11 @@ async function openScene(index) {
   }
   try {
     sun.position.set(-Math.sin(yaw + 0.72), 0.95, Math.cos(yaw + 0.72)).setLength(120)
-    fill.position.set(-Math.sin(yaw - 1.15), 0.28, Math.cos(yaw - 1.15))
     resize()
     const buffer = await bytes(state.path + "mesh.js")
     if (current !== state) return
-    state.mesh = clay(buffer)
-    scene.add(state.mesh)
+    state.mesh = geometryMesh(new PLYLoader().parse(buffer))
+    state.root.add(state.mesh)
     position("street")
     showMode()
   } catch (error) {
@@ -284,6 +422,29 @@ function step(delta) {
 
 cards.forEach((card, index) => card.addEventListener("click", () => openScene(index)))
 for (const button of modes) button.addEventListener("click", () => showMode(button.dataset.mode))
+byId("wire").onclick = () => {
+  wire = !wire
+  byId("wire").setAttribute("aria-pressed", wire)
+  paint()
+}
+byId("focus").onclick = () => focusPatch(current.patch + 1)
+isolate.onchange = () => {
+  current.autoIsolate = false
+  paint()
+}
+slider.oninput = () => {
+  updateInspection()
+  if (!sliderFrame) sliderFrame = requestAnimationFrame(() => {
+    sliderFrame = null
+    if (mode === "displacement") paint()
+  })
+}
+for (const [id, value] of [["flat", 0], ["unity", 1]]) {
+  byId(id).onclick = () => {
+    slider.value = value
+    paint()
+  }
+}
 byId("previous").onclick = () => step(-1)
 byId("next").onclick = () => step(1)
 byId("street").onclick = () => position("street")
@@ -292,11 +453,20 @@ byId("reset").onclick = () => position(current?.view)
 byId("close").onclick = () => dialog.close()
 dialog.addEventListener("keydown", event => {
   if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return
+  if (event.target === slider && event.key.startsWith("Arrow")) return
   if (event.key === "ArrowRight") step(1)
   if (event.key === "ArrowLeft") step(-1)
+  if (event.key.toLowerCase() === "w") byId("wire").click()
+  if (/^[1-6]$/.test(event.key)) {
+    const button = modes[Number(event.key)-1]
+    button.focus({ preventScroll: true })
+    button.click()
+  }
   if (event.key.toLowerCase() === "r") position(current?.view)
 })
 dialog.addEventListener("close", () => {
   clear()
-  mode = "mesh"
+  mode = "geometry"
+  slider.value = 1
+  wire = false
 })

@@ -9,6 +9,7 @@ import struct
 from PIL import Image
 
 from static_geometry.reference import check_file
+from .relief import displacements, inspection_mesh, maps, usable_groups
 
 
 def preview_glb(path, limit=768):
@@ -66,3 +67,18 @@ def prepare(folder, destination, receipt, refresh=False):
         target = destination / f"{kind}.js"
         if refresh or not target.is_file():
             payload(target, source.read_bytes() if kind == "mesh" else preview_glb(source))
+
+
+def prepare_inspection(folder, destination, receipt, refresh=False):
+    groups, vertices, faces, ids = inspection_mesh(folder, receipt)
+    usable = list(usable_groups(groups, ids, vertices, faces))
+    normals = destination / "normals.js"
+    if refresh or not normals.exists():
+        payload(normals, vertices[:, 3:6].astype("<f4").tobytes())
+    if usable:
+        heights = maps(folder, receipt, vertices, faces, usable)
+        if refresh or not (destination / "height.js").exists():
+            payload(destination / "height.js", heights)
+        if refresh or not (destination / "displacement.js").exists():
+            payload(destination / "displacement.js", displacements(folder, vertices, faces, usable))
+    return len(usable)

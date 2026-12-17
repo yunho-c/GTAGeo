@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from static_geometry import Reference
 from static_geometry.reference import check_file
-from .assets import prepare
+from .assets import prepare, prepare_inspection
 from .collect import HERE, SELECTION, read, selection, validate
 
 
@@ -21,7 +21,7 @@ def local(root, relative):
     return quote(path.relative_to(root).as_posix())
 
 
-def card(root, row, pose, model):
+def card(root, row, pose, model, patches):
     number = pose["station"][-5:]
     road = escape(pose["road"])
     exports = []
@@ -38,7 +38,7 @@ def card(root, row, pose, model):
     return f"""<article>
     <button class="photo" aria-haspopup="dialog" aria-label="View {road} in 3D"
             data-model="{model}" data-yaw="{yaw}" data-pitch="{pitch}" data-lens="{lens}"
-            data-triangles="{int(row['triangles'])}" data-road="{road}">
+            data-triangles="{int(row['triangles'])}" data-road="{road}" data-patches="{patches}">
       <img src="{render}" width="720" height="432" alt="">
       <span><svg aria-hidden="true"><use href="#cube"/></svg>View in 3D</span>
     </button>
@@ -84,9 +84,11 @@ def publish(root, refresh=False):
             raise ValueError(f"Station table and indexed scene disagree for {row['station']}")
         check_file(view.folder / "receipt.json", info["receipt"])
         model = info["receipt"][:20]
-        prepare(view.folder, viewer / model, read(view.folder / "receipt.json"), refresh)
+        receipt = read(view.folder / "receipt.json")
+        prepare(view.folder, viewer / model, receipt, refresh)
+        patches = prepare_inspection(view.folder, viewer / model, receipt, refresh)
         row["agreement_percent"] = 100 * agreement["within_5cm"] / agreement["valid"]
-        cards.append(card(root, row, pose, model))
+        cards.append(card(root, row, pose, model, patches))
 
     zip_name = f"StreetView-{len(rows)}-GLB.zip"
     links = [("stations.csv", "Station data"), ("checks.json", "Verification"), ("README.md", "Field notes")]

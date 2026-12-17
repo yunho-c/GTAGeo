@@ -23,7 +23,7 @@
   $cards
 </main>
 <footer>
-  <p>Each preview is a Blender render from the recorded camera centre. Mesh and wireframe show the original triangles, including solid foliage cards. Textured mode uses smaller copies of the embedded images. Download the GLBs for the original textures.</p>
+  <p>Each preview is a Blender render from the recorded camera centre. Compare the original triangles, authored normals and surface detail from the same angle. Height and experimental displacement use the available grayscale maps. The slider affects only the preview. Download the GLBs for the original textures.</p>
   <p>Across these stations, $agreement% of eligible pixels match the captured depth within 5 cm. All captures passed both review checks with zero flagged pixels. The local search radius leaves open boundaries. Some moving objects and rigged parts are absent. $gaps</p>
 </footer>
 
@@ -40,26 +40,56 @@
     </div>
     <h2 id="scene-name" aria-live="polite"></h2>
     <span id="count"></span>
-    <button id="close" aria-label="Close viewer" title="Close viewer (Esc)" autofocus>
-      <svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg>
-    </button>
-  </div>
-  <div class="toolbar">
-    <div role="group" aria-label="Shading">
-      <button data-mode="mesh" aria-pressed="true">Mesh</button>
-      <button data-mode="wire" aria-pressed="false">Wireframe</button>
-      <button data-mode="textured" aria-pressed="false">Textured</button>
-    </div>
-    <div role="group" aria-label="Camera">
+    <div role="group" aria-label="Camera" id="cameras">
       <button id="street" title="Return to the capture centre">Street view</button>
       <button id="overview" title="Frame the whole scene">Overview</button>
       <button id="reset" title="Reset camera (R)" aria-label="Reset camera">
         <svg viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/></svg>
       </button>
     </div>
+    <button id="close" aria-label="Close viewer" title="Close viewer (Esc)" autofocus>
+      <svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="toolbar">
+    <div role="group" aria-label="Shading" id="modes">
+      <button data-mode="geometry" aria-pressed="true" title="Normals calculated from the triangles (1)">Geometry</button>
+      <button data-mode="authored" aria-pressed="false" title="Original vertex normals with neutral shading (2)">Authored normals</button>
+      <button data-mode="detail" aria-pressed="false" title="Normal maps and cutouts without color (3)">Surface detail</button>
+      <button data-mode="height" aria-pressed="false" title="Grayscale height textures (4)">Height</button>
+      <button data-mode="displacement" aria-pressed="false" title="Experimental vertex displacement (5)">Displacement</button>
+      <button data-mode="textured" aria-pressed="false" title="Color, normal maps and cutouts (6)">Textured</button>
+    </div>
+    <button id="wire" aria-pressed="false" title="Toggle triangle edges (W)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 18H2zM7 11h10l-5 9z"/></svg>
+      Wireframe
+    </button>
   </div>
   <div class="stage">
     <canvas aria-label="Interactive mesh" aria-describedby="controls" tabindex="0"></canvas>
+    <section id="inspection" aria-label="Height inspection" hidden>
+      <div id="legend">
+        <span class="ramp"></span> Low to high
+        <span class="swatch"></span> No height map
+      </div>
+      <div id="adjust" hidden>
+        <label for="strength">Experimental <span>strength</span></label>
+        <input type="range" id="strength" min="-2" max="2" step="0.05" value="1" aria-describedby="peak">
+        <output for="strength" id="factor">1.00×</output>
+        <button id="flat" title="Remove displacement">Flat</button>
+        <button id="unity" title="Restore the experimental scale">1×</button>
+      </div>
+      <p id="unavailable" hidden>No usable height maps for this scene. Showing authored normals.</p>
+      <div id="inspect-tools">
+        <button id="focus" title="Move in close to a height-mapped surface">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>
+          <span>Find surface</span>
+        </button>
+        <span id="patch-info" aria-live="polite"></span>
+        <span id="peak" title="Largest absolute vertex offset anywhere in this preview"></span>
+        <label><input type="checkbox" id="isolate"> Mapped only</label>
+      </div>
+    </section>
     <div class="message" role="status" hidden></div>
   </div>
   <div id="controls">
