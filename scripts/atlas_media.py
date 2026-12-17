@@ -136,19 +136,54 @@ def media_names(record):
     raise ValueError("Unknown or incomplete atlas media pair")
 
 
+def _read_exr(path):
+    try:
+        depth = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    except cv2.error:
+        depth = None
+    if depth is not None:
+        return depth
+    # Some Windows OpenCV wheels ship without an EXR codec.
+    try:
+        import OpenEXR
+    except ImportError as exc:
+        raise ValueError(f"Cannot decode {path}. Install OpenEXR for the Y-channel reader.") from exc
+    with OpenEXR.File(str(path)) as image:
+        return image.channels()["Y"].pixels
+
+
+def read_range(directory, record=None):
+    """Decode radial metres independently of the RGB image."""
+    directory = Path(directory)
+    if record is None:
+        record = json.loads((directory / "capture.json").read_text(encoding="utf-8-sig"))
+    _, depth_name = media_names(record)
+    path = directory / depth_name
+    depth = unpack_range(_decode(path.read_bytes(), "pgm")) if path.suffix == ".jxl" else _read_exr(path)
+    if (depth is None or depth.shape != (2048, 4096)
+            or depth.dtype != np.float32 or not np.isfinite(depth).all() or depth.min() < 0
+            or np.count_nonzero(depth) != record["range_positive"]):
+        raise ValueError(f"Invalid media dimensions, range or validity count in {directory}")
+    return depth
+
+
 def read_pair(directory, record=None):
     """Return a BGR uint8 panorama and its radial range in float32 meters."""
     directory = Path(directory)
     if record is None:
         record = json.loads((directory / "capture.json").read_text(encoding="utf-8-sig"))
-    rgb_name, depth_name = media_names(record)
+    rgb_name, _ = media_names(record)
     encoding = record.get("rgb_stitch", {}).get("encoding", {})
     bgr = read_rgb(directory / rgb_name, reversible_jpeg=encoding.get("reversible_jpeg", False))
-    path = directory / depth_name
-    depth = (unpack_range(_decode(path.read_bytes(), "pgm")) if path.suffix == ".jxl"
-             else cv2.imread(str(path), cv2.IMREAD_UNCHANGED))
-    if (bgr.shape != (2048, 4096, 3) or depth is None or depth.shape != bgr.shape[:2]
-            or depth.dtype != np.float32 or not np.isfinite(depth).all() or depth.min() < 0
-            or np.count_nonzero(depth) != record["range_positive"]):
-        raise ValueError(f"Invalid media dimensions, range or validity count in {directory}")
-    return bgr, depth
+    if bgr.shape != (2048, 4096, 3):
+        raise ValueError(f"Invalid panorama dimensions in {directory}")
+    return bgr, read_range(directory, record)
+
+
+def read_pair_with_geometry(directory, reference):
+    """Join the original BGR and range with the corresponding static_geometry.View."""
+    directory = Path(directory)
+    record = json.loads((directory / "capture.json").read_text(encoding="utf-8-sig"))
+    view = reference.for_capture(record)
+    bgr, depth = read_pair(directory, record)
+    return bgr, depth, view

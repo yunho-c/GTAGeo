@@ -1,5 +1,8 @@
 # Static mesh experiments for GTAGeo
 
+For normal dataset processing use [GTAGeo's static geometry reference](../../static_geometry/README.md).
+The experiments below use the same archive reader, ray casting, surface filters and GLB exporter.
+
 **Start with [the direct Sollumz comparison and revised exports](QUALITY.md).** The newer experiment
 tests High geometry in Blender, fixes the depth sampling position, and supplies portable GLBs, packed
 Blender scenes and explicit gate openings. Its local index is [quality/RESULTS.md](../../data/mesh-probe/quality/RESULTS.md).
@@ -91,7 +94,7 @@ Use a Windows x64 .NET 9 SDK and the GTAGeo environment with scripts/atlas_media
 $work = (New-Item -ItemType Directory -Force data\mesh-probe).FullName
 $env:PYTHONPATH = "$work\pydeps"
 .\.venv\Scripts\python.exe -m pip install --target "$work\pydeps" --no-deps embreex==4.4.0.post1 OpenEXR==3.5.5 shapely==2.1.2 szio==1.4.0
-dotnet run --project experiments\mesh_detail\MeshDetail.csproj -c Release -- $game "$work\pydeps\szio\gta5\Shaders.xml" $destination 45 $pair
+dotnet run --project static_geometry\extractor\MeshDetail.csproj -c Release -- $game "$work\pydeps\szio\gta5\Shaders.xml" $destination 45 $pair
 ~~~
 
 The extractor takes a game folder, shader table, output root, radius in metres, then one or more atlas condition directories containing capture.json. It creates a new folder per station and condition. Keep output outside the game and the capture archive.

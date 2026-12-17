@@ -16,26 +16,7 @@ else:
     from validate import atlas_samples, mip_level, pyramid, sample_pyramid, score
 
 
-def panel_surface(s, v, f, i, scale):
-    m = s.groups[i]["material"]["alpha"]
-    texture = np.fromfile(s.folder / m["path"], "u1").reshape(m["height"], m["width"])
-    points, triangles = analyze.trace_panel(v, f, texture, supersample=scale)
-    p = points[triangles, :3].astype(float)
-    area = np.linalg.norm(np.cross(p[:, 1]-p[:, 0], p[:, 2]-p[:, 0]), axis=1)
-    return points, triangles[area > 1e-12]
-
-
-def trace(s, v, f, ids, panels, scale):
-    keep = ~np.isin(ids, panels)
-    pieces, faces, labels = [v], [f[keep]], [ids[keep]]
-    start = len(v)
-    for i in panels:
-        points, triangles = panel_surface(s, v, f[ids == i], i, scale)
-        pieces.append(points)
-        faces.append(triangles + start)
-        labels.append(np.full(len(triangles), i))
-        start += len(points)
-    return np.vstack(pieces), np.vstack(faces), np.concatenate(labels)
+from static_geometry.mesh import panel_surface, trace_panels as trace
 
 
 def projected_masks(s, meshes, panels, plane, shift, origins, rays, first):

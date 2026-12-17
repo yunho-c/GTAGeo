@@ -50,8 +50,11 @@ def keys(faces):
 
 
 def wire_reference(folder):
-    """Read the exact planar trace tested by gate.py."""
-    with (folder / "contour_1.ply").open("rb") as f:
+    """Compare with the indexed wire export or the original contour experiment."""
+    path = folder / "wire.ply"
+    if not path.exists():
+        path = folder / "contour_1.ply"
+    with path.open("rb") as f:
         for line in f:
             if line.startswith(b"element vertex "):
                 count = int(line.split()[-1])

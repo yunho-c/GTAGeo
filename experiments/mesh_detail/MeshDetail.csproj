@@ -5,6 +5,7 @@
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../static_geometry/extractor/Extract.cs" Link="Extract.cs" />
     <PackageReference Include="CodeWalker.Core" Version="1.0.3" />
   </ItemGroup>
 </Project>

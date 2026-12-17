@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Read-only, base-game Legacy exterior survey. No game process or Blender required.
+// Read-only Legacy static geometry for GTAGeo. No game process or Blender required.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -44,6 +44,7 @@ class Extract
     readonly Dictionary<uint, RpfEntry> models = new(), dictionaries = new(), textures = new();
     readonly Dictionary<uint, string> shaders;
     readonly List<RpfEntry> maps = new();
+    readonly Dictionary<RpfEntry, (Vector3 min, Vector3 max)> mapBounds = new();
     readonly Dictionary<uint, RpfEntry> fragments = new();
     readonly Dictionary<uint, uint> parents = new();
     readonly Dictionary<uint, List<uint>> highTextures = new();
@@ -334,10 +335,10 @@ class Extract
         }
     }
 
-    void Survey(string folder, float radius, string capture)
+    void Survey(string folder, float radius, double[] xyz, string capture = null)
     {
-        using var record = JsonDocument.Parse(File.ReadAllText(Path.Combine(capture, "capture.json")));
-        var xyz = record.RootElement.GetProperty("ground_center").EnumerateArray().Select(v => v.GetDouble()).ToArray();
+        if (xyz == null || xyz.Length != 3 || xyz.Any(x => !float.IsFinite((float)x)))
+            throw new InvalidDataException("Expected a finite camera centre");
         var center = new Vector3((float)xyz[0], (float)xyz[1], (float)xyz[2]);
         if (Directory.Exists(folder)) throw new IOException("Choose a fresh output folder: " + folder);
         Directory.CreateDirectory(folder);
@@ -351,8 +352,12 @@ class Extract
         using var raw = rich ? new BinaryWriter(File.Create(Path.Combine(folder, "source.bin"))) : null;
         foreach (var file in maps)
         {
+            // Reuse the static map extents across the batch, without retaining decoded maps.
+            if (mapBounds.TryGetValue(file, out var box) &&
+                Vector3.Distance(center, Vector3.Clamp(center, box.min, box.max)) > radius) continue;
             var map = RpfFile.GetFile<YmapFile>(file);
             var bounds = map.CMapData;
+            mapBounds[file] = (bounds.entitiesExtentsMin, bounds.entitiesExtentsMax);
             if (map.AllEntities == null || Vector3.Distance(center, Vector3.Clamp(center,
                     bounds.entitiesExtentsMin, bounds.entitiesExtentsMax)) > radius) continue;
             foreach (var e in Entities(map, center, radius))
@@ -393,7 +398,7 @@ class Extract
             }
         }
         if (groups.Count == 0) throw new InvalidDataException("No static High geometry in the selected region.");
-        var scene = new { capture = Path.GetFullPath(capture), center = xyz, radius, counts, groups };
+        var scene = new { capture, center = xyz, radius, counts, groups };
         File.WriteAllText(Path.Combine(folder, "scene.json"), JsonSerializer.Serialize(scene));
         Console.WriteLine($"{folder}  {groups.Count} groups  {indices.BaseStream.Position / 12} triangles");
     }
@@ -404,16 +409,34 @@ class Extract
         float radius = float.Parse(args[3], CultureInfo.InvariantCulture);
         if (!float.IsFinite(radius) || radius <= 0) throw new ArgumentOutOfRangeException("radius_m");
         var options = args.Skip(4).Where(s => s.StartsWith("--")).ToArray();
-        if (options.Any(s => s != "--rich" && s != "--fragments" && s != "--interiors" && !s.StartsWith("--reference=")))
+        if (options.Any(s => s != "--rich" && s != "--fragments" && s != "--interiors" &&
+            !s.StartsWith("--reference=") && !s.StartsWith("--centers=")))
             throw new ArgumentException("Unknown option");
         var references = options.Where(s => s.StartsWith("--reference=")).SelectMany(s => s.Substring(12).Split(','))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var batch = options.SingleOrDefault(s => s.StartsWith("--centers="));
+        var captures = args.Skip(4).Except(options).ToArray();
+        if ((batch != null) == (captures.Length > 0))
+            throw new ArgumentException("Provide either --centers=path or one or more capture directories");
         var reader = new Extract(args[0], args[1], args[2], options.Contains("--rich"),
                                  options.Contains("--fragments"), options.Contains("--interiors"), references);
-        foreach (var capture in args.Skip(4).Except(options))
+        if (batch != null)
+        {
+            var jobs = JsonSerializer.Deserialize<Dictionary<string, double[]>>(File.ReadAllText(batch.Substring(10)));
+            if (jobs == null || jobs.Count == 0) throw new InvalidDataException("Empty centre batch");
+            foreach (var pair in jobs)
+            {
+                if (pair.Key.Length != 32 || !pair.Key.All(c => "0123456789abcdef".Contains(c)))
+                    throw new InvalidDataException("Invalid scene ID");
+                reader.Survey(Path.Combine(args[2], "scenes", pair.Key), radius, pair.Value);
+            }
+        }
+        foreach (var capture in captures)
         {
             var dir = new DirectoryInfo(capture);
-            reader.Survey(Path.Combine(args[2], dir.Parent.Name, dir.Name), radius, dir.FullName);
+            using var record = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir.FullName, "capture.json")));
+            var center = record.RootElement.GetProperty("ground_center").EnumerateArray().Select(v => v.GetDouble());
+            reader.Survey(Path.Combine(args[2], dir.Parent.Name, dir.Name), radius, center.ToArray(), dir.FullName);
         }
         if (references.Count > 0)
             throw new InvalidDataException("Did not find requested YDRs: " + string.Join(", ", references));

@@ -1,0 +1,12 @@
+# Offline reference builder and textured export. Install separately from the capture environment.
+numpy
+opencv-python
+scipy
+panorama-projection-toolkit==0.4.0
+tomli
+embreex==4.4.0.post1
+OpenEXR==3.5.5
+shapely==2.1.2
+szio==1.4.0
+pillow==13.0.0
+xatlas==0.0.11

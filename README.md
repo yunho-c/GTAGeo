@@ -45,6 +45,7 @@ The data generation has been tested on a Windows 10 system running `Grand Theft 
   - [Data Generation](#data-generation-1)
 - [In-Game Controls](#in-game-controls)
 - [Possible Errors](#possible-errors)
+- [Static geometry reference](#static-geometry-reference)
 - [3D-Reconstruction from Aerial Imagery](#3d-reconstruction-from-aerial-imagery)
   - [RealityScan](#realityscan)
   - [Blender](#blender)
@@ -59,6 +60,7 @@ The data generation has been tested on a Windows 10 system running `Grand Theft 
 - Drone-view images.
 - Single and overlapping aerial-view images, the latter suited for photogrammetric 3D reconstruction.
 - Depth map and stencil map export alongside every RGB image.
+- An offline static geometry reference with local High meshes, optional textured GLBs and per-pixel range and surface IDs.
 - Per-image metadata export: intrinsic and extrinsic camera matrices, camera position and orientation, FOV, weather conditions, and time of day.
 - Three location-sampling modes: the current in-game location, a list of map-based locations, or random locations.
 - All directories, downloads, and generation settings are configured centrally in a single `config.toml` file.
@@ -111,7 +113,7 @@ The data generation has been tested on a Windows 10 system running `Grand Theft 
 - After copying the save game to the profile folder, you may need to manually select it after the next startup. To use the copied save game, check the box labeled `Select all local data`, click `Review`, and then click `Confirm`.
 - It may take a few days for ScriptHookV to be updated after a GTA V update.
 - The resolution set in the Windowed Borderless Gaming's `config.ini` file is multiplied by the global scaling factor defined in the Windows settings. For example, if the global scaling factor is set to 125%, the resolution is multiplied by 1.25.
-- All directories, downloads, and generation settings are configured centrally in `config.toml`. Every script (`initialize_project.py`, `compile_script.py`, `generate_data.py`, `process_metadata.py`) reads its configuration from this file instead of taking command line arguments.
+- The main scripts read paths and generation settings from `config.toml`. Offline processing also accepts explicit input and output paths.
 - Whenever `config.toml` is changed, the script must be re-compiled by running `compile_script.py`; this also copies the updated `config.toml` to the GTA V installation directory. Simply editing `config.toml` has no effect until this is done.
 - After re-compiling, run `Reload()` in the ScriptHookVDotNet console (see [In-Game Controls](#in-game-controls)) to reload the updated script. The game does not need to be restarted.
 
@@ -311,6 +313,23 @@ In the script console (F5), the command `Reload()` reloads the compiled script w
 [^1]: The `DataGeneration.csproj` already references `ScriptHookVDotNet3.dll` at its default installation path. If the path differs, open `ProjectName/References/Add Reference...` via the Solution Explorer, remove the existing reference, and browse for `ScriptHookVDotNet3.dll` in the installation directory of GTA V. Also ensure `System.Drawing` and `System.Windows.Forms` are added to the references.
 
 
+## Static geometry reference
+
+Use [the offline extractor](static_geometry/README.md) to attach static High geometry to existing GTAGeo camera records. It reads the configured Legacy installation and saved `metadata.csv` or atlas `capture.json` files. It leaves the game, imagery and measured range files unchanged.
+
+After the [one-time setup](static_geometry/README.md#setup), run these commands from the repository root.
+
+~~~powershell
+$python = ".\data\static-tools\.venv\Scripts\python.exe"
+& $python process_metadata.py --static-geometry --plan
+& $python process_metadata.py --static-geometry --ranges --glb
+~~~
+
+This selects ground views in the configured data folder, falling back to completed street runs when there is no top-level metadata file. To process an atlas, pass a station or condition directory after `--static-geometry`. Use `--output` to choose a separate reference directory. The default is `static-geometry` under `Paths.Data`.
+
+Open `views.csv` to find each local mesh and range map. The [Python reader](static_geometry/README.md#read-the-reference) also supports direct ray queries and pairing RGB, captured depth and static surfaces by station and condition. See the [Sollumz comparison](experiments/mesh_detail/QUALITY.md) for the measured scope.
+
+
 ## 3D-Reconstruction from Aerial Imagery
 
 <p align="center">
@@ -321,7 +340,7 @@ In the script console (F5), the command `Reload()` reloads the compiled script w
 
 ### RealityScan
 
-1. Create the trajectory file by running the script `process_metadata.py`. The script takes no arguments; it reads `metadata.csv` from the `Data` path configured in `config.toml` and writes `trajectory.csv` next to it.
+1. Run `process_metadata.py` without arguments to read `metadata.csv` from the `Data` path configured in `config.toml` and write `trajectory.csv` next to it.
 2. Open RealityScan.
 3. At `Workflow > Application > Settings > Coordinate System` set the project and output coordinate system to `local`.
 4. At `Workflow > [1] Inputs > Images` add all overlapping aerial-view images of one area.
