@@ -31,7 +31,7 @@ class Extractor:
 
     def provenance(self):
         # Cheap change detector for multi-GB archives. Hash the reader and shader table in full.
-        archives = ["GTA5.exe"] + [f"x64{letter}.rpf" for letter in "afghijklmnopqrstu"]
+        archives = ["GTA5.exe"] + [f"x64{letter}.rpf" for letter in "acfghijklmnopqrstu"]
         inventory = {}
         for name in archives:
             stat = (self.game / name).stat()

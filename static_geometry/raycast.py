@@ -21,7 +21,8 @@ class Surface:
         normals = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
         keep = (normals * c[:, 0]).sum(axis=1) < 0
         if two_sided:
-            keep |= np.array([g["material"]["name"].startswith("trees_") for g in survey.groups])[ids]
+            keep |= np.array([g.get("cloth", False) or g["material"]["name"].startswith("trees_")
+                              for g in survey.groups])[ids]
         if not fragments:
             keep &= np.array([not g["asset"].endswith(".yft") for g in survey.groups])[ids]
         if not interiors:

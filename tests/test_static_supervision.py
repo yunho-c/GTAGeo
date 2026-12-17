@@ -65,6 +65,35 @@ class RGBScreenTest(unittest.TestCase):
 
 class GeometryTargetTest(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
+    def test_standalone_cloth_is_two_sided_without_duplicate_faces(self):
+        from static_geometry.glb import GLB
+        from static_geometry.raycast import Surface
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            # Both triangles face away. Only the tagged cloth should intercept the ray.
+            v = np.zeros((6, 8), "<f4")
+            v[:3, :3] = [[-1, 1, -1], [0, 1, 1], [1, 1, -1]]
+            v[3:, :3] = v[:3, :3] * 2
+            v.tofile(root / "vertices.f32")
+            np.arange(6, dtype="<i4").tofile(root / "faces.i32")
+            material = dict(name="cloth_normal_spec.sps", bucket=0, maps={}, samplers={}, alpha=None)
+            frame = dict(asset="panel.yft", triangles=1, renderMask=255, material=material)
+            groups = [frame, dict(frame, cloth=True)]
+            survey = SimpleNamespace(folder=root, groups=groups, scene=dict(radius=45, groups=groups))
+            surface = Surface(survey, visible=True, two_sided=True)
+            distance, ids, _ = surface.reference_hits(np.zeros((1, 3)), np.array([[0., 1., 0.]]))
+            self.assertAlmostEqual(distance[0], 2., places=5)
+            self.assertEqual(ids[0], 1)
+            solid, ignore = surfaces(survey, .1875)
+            np.testing.assert_array_equal(solid.groups, [0, 1])
+            self.assertEqual(len(ignore.faces), 0)
+            out = GLB([0, 0, 0])
+            for i, group in enumerate(groups):
+                idx = out.material(survey, group, None, False, i)
+                self.assertEqual(out.doc["materials"][idx].get("doubleSided", False), i == 1)
+
+    @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
     def test_proxy_layers_do_not_occlude_real_emissive_geometry(self):
         from static_geometry.raycast import Surface
 

@@ -156,7 +156,7 @@ class GLB:
         out = dict(name=m["name"] + " / " + m["samplers"].get("DiffuseSampler", group["asset"]),
                    pbrMetallicRoughness=pbr)
         tree = m["name"].startswith("trees_")
-        if tree:
+        if tree or group.get("cloth"):
             out["doubleSided"] = True
         if mask:
             out.update(alphaMode="MASK", alphaCutoff=TREE_CUTOFF if tree else ALPHA_CUTOFF)

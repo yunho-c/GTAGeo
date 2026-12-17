@@ -22,21 +22,23 @@ class Extract
             foreach (var e in Entries(child)) yield return e;
     }
 
-    static IEnumerable<RpfEntry> Archives(string game, bool rich)
+    static IEnumerable<(RpfEntry Entry, bool Supplemental)> Archives(string game, bool rich)
     {
         GTA5Keys.LoadFromPath(game);
         if (rich)
         {
             var common = new RpfFile(Path.Combine(game, "x64a.rpf"), "x64a.rpf");
             common.ScanStructure(_ => { }, error => throw new InvalidDataException(error));
-            foreach (var e in Entries(common).Where(e => e.NameLower == "mapdetail.ytd")) yield return e;
+            foreach (var e in Entries(common).Where(e => e.NameLower == "mapdetail.ytd")) yield return (e, false);
         }
-        for (char id = 'f'; id <= 'u'; id++)
+        // Index the shared prop library last. Its maps include the prologue and
+        // must not add a second set of placements to the existing world.
+        foreach (char id in "fghijklmnopqrstuc")
         {
             var name = $"x64{id}.rpf";
             var file = new RpfFile(Path.Combine(game, name), name);
             file.ScanStructure(_ => { }, error => throw new InvalidDataException(error));
-            foreach (var e in Entries(file)) yield return e;
+            foreach (var e in Entries(file)) yield return (e, id == 'c');
         }
     }
 
@@ -48,7 +50,8 @@ class Extract
     readonly Dictionary<uint, RpfEntry> fragments = new();
     readonly Dictionary<uint, uint> parents = new();
     readonly Dictionary<uint, List<uint>> highTextures = new();
-    readonly Dictionary<uint, DrawableBase> loaded = new();
+    readonly Dictionary<uint, (DrawableBase Model, bool Cloth)[]> loaded = new();
+    readonly HashSet<uint> supplementalTypes = new();
     readonly bool rich;
     readonly bool interiors;
     readonly string root;
@@ -68,17 +71,19 @@ class Extract
             JenkIndex.Ensure(shader.ToLowerInvariant());
             JenkIndex.Ensure(Path.GetFileNameWithoutExtension(shader).ToLowerInvariant());
         }
-        foreach (var e in Archives(game, rich))
+        foreach (var (e, supplemental) in Archives(game, rich))
         {
             uint Key() => JenkHash.GenHash(e.GetShortNameLower());
             switch (Path.GetExtension(e.NameLower))
             {
-                case ".ymap": maps.Add(e); break;
-                case ".ydr": models.TryAdd(Key(), e); break;
+                case ".ymap" when !supplemental: maps.Add(e); break;
+                case ".ydr":
+                    if (!supplemental || !fragments.ContainsKey(Key())) models.TryAdd(Key(), e);
+                    break;
                 case ".yft" when includeFragments: fragments.TryAdd(Key(), e); break;
                 case ".ydd": dictionaries.TryAdd(Key(), e); break;
                 case ".ytd": textures.TryAdd(Key(), e); break;
-                case ".ymt" when rich && e.NameLower == "gtxd.ymt":
+                case ".ymt" when rich && !supplemental && e.NameLower == "gtxd.ymt":
                     foreach (var link in RpfFile.GetFile<GtxdFile>(e).TxdRelationships)
                         parents[JenkHash.GenHash(link.Key.ToLowerInvariant())] =
                             JenkHash.GenHash(link.Value.ToLowerInvariant());
@@ -94,37 +99,53 @@ class Extract
                     break;
                 case ".ytyp":
                     var file = RpfFile.GetFile<YtypFile>(e);
-                    foreach (var t in file.AllArchetypes ?? Array.Empty<Archetype>()) types[t.Hash] = t;
+                    foreach (var t in file.AllArchetypes ?? Array.Empty<Archetype>())
+                    {
+                        if (!supplemental) types[t.Hash] = t;
+                        else if (types.TryAdd(t.Hash, t)) supplementalTypes.Add(t.Hash);
+                    }
                     break;
             }
         }
     }
 
-    DrawableBase Model(Archetype type, out RpfEntry source)
+    (DrawableBase Model, bool Cloth)[] Drawables(Archetype type, out RpfEntry source)
     {
         var hash = type.BaseArchetypeDef.assetName.Hash;
         bool inDict = dictionaries.TryGetValue(type.DrawableDict, out source);
         if (!inDict && !models.TryGetValue(hash, out source) && !fragments.TryGetValue(hash, out source))
-            return null;
-        if (!loaded.TryGetValue(type.Hash, out var model))
+            return Array.Empty<(DrawableBase, bool)>();
+        if (loaded.TryGetValue(type.Hash, out var cached)) return cached;
+
+        var parts = new List<(DrawableBase Model, bool Cloth)>();
+        void Add(DrawableBase model, bool cloth = false)
         {
-            if (inDict) model = RpfFile.GetFile<YddFile>(source).Dict.GetValueOrDefault(hash);
-            else if (source.NameLower.EndsWith(".yft"))
-                model = RpfFile.GetFile<YftFile>(source).Fragment?.Drawable;
-            else
-            {
-                var ydr = RpfFile.GetFile<YdrFile>(source);
-                model = ydr.Drawable;
-                if (references.Remove(source.NameLower))
-                {
-                    var path = Path.Combine(root, "reference");
-                    Directory.CreateDirectory(path);
-                    File.WriteAllText(Path.Combine(path, source.NameLower + ".xml"), YdrXml.GetXml(ydr, path));
-                }
-            }
-            loaded[type.Hash] = model;
+            if (model != null && !parts.Any(p => ReferenceEquals(p.Model, model)))
+                parts.Add((model, cloth));
         }
-        return model;
+        if (inDict) Add(RpfFile.GetFile<YddFile>(source).Dict.GetValueOrDefault(hash));
+        else if (source.NameLower.EndsWith(".yft"))
+        {
+            var fragment = RpfFile.GetFile<YftFile>(source).Fragment;
+            Add(fragment?.Drawable);
+            // DrawableCloth commonly aliases the first environment cloth.
+            // Keep one bind surface per drawable, without physics or damaged copies.
+            Add(fragment?.DrawableCloth, true);
+            foreach (var cloth in fragment?.Cloths?.data_items ?? Array.Empty<EnvironmentCloth>())
+                Add(cloth?.Drawable, true);
+        }
+        else
+        {
+            var ydr = RpfFile.GetFile<YdrFile>(source);
+            Add(ydr.Drawable);
+            if (references.Remove(source.NameLower))
+            {
+                var path = Path.Combine(root, "reference");
+                Directory.CreateDirectory(path);
+                File.WriteAllText(Path.Combine(path, source.NameLower + ".xml"), YdrXml.GetXml(ydr, path));
+            }
+        }
+        return loaded[type.Hash] = parts.ToArray();
     }
 
     // Only follow named dependencies. Never search unrelated dictionaries for similar names.
@@ -416,14 +437,22 @@ class Extract
                 var local = Vector3.Transform(center - e.Position, Quaternion.Invert(e.Orientation));
                 var nearest = Vector3.Clamp(local, type.BBMin * e.Scale, type.BBMax * e.Scale);
                 if (Vector3.Distance(local, nearest) > radius) continue;
-                var model = Model(type, out var source);
-                if (model == null) { Count("unresolved_" + type.BaseArchetypeDef.assetType); continue; }
-                var lods = model.DrawableModels;
-                if (lods?.High == null) { Count("no_high"); continue; }
+                var drawables = Drawables(type, out var source);
+                if (drawables.Length == 0) { Count("unresolved_" + type.BaseArchetypeDef.assetType); continue; }
+                if (!drawables.Any(p => p.Model.DrawableModels?.High != null)) { Count("no_high"); continue; }
                 Count(level.ToString());
-                var lodTriangles = new[] { Triangles(lods.High), Triangles(lods.Med),
-                                           Triangles(lods.Low), Triangles(lods.VLow) };
-                foreach (var part in lods.High)
+                if (supplementalTypes.Contains(type.Hash)) Count("x64c_placement");
+                var lodTriangles = new int[4];
+                foreach (var (drawable, _) in drawables)
+                {
+                    var lods = drawable.DrawableModels;
+                    lodTriangles[0] += Triangles(lods?.High);
+                    lodTriangles[1] += Triangles(lods?.Med);
+                    lodTriangles[2] += Triangles(lods?.Low);
+                    lodTriangles[3] += Triangles(lods?.VLow);
+                }
+                foreach (var (model, cloth) in drawables)
+                foreach (var part in model.DrawableModels?.High ?? Array.Empty<DrawableModel>())
                 {
                     if (!RestPose(model, part, out var rest, out var pose))
                     {
@@ -431,13 +460,14 @@ class Extract
                         continue;
                     }
                     if (pose != null) Count(part.HasSkin != 0 ? "fragment_skin_bind" : "fragment_rigid");
+                    if (cloth) Count("fragment_cloth_part");
                     foreach (var g in part.Geometries)
                     {
                         if (g.Shader == null || g.VertexData == null) { Count("missing_geometry_data"); continue; }
                         var stream = rich ? RecordSource(raw, g, e, checked((int)(vertices.BaseStream.Position / 32)), pose) : null;
                         var usable = Geometry(vertices, indices, e, xyz, g, rest);
                         groups.Add(new { map = file.NameLower, entity = e.Index, interior = e.MloParent?.Index,
-                            asset = source.NameLower,
+                            asset = source.NameLower, cloth,
                             hash = type.Hash.Hash, level = level.ToString(), lodTriangles, usable, stream,
                             renderMask = part.RenderMask,
                             triangles = g.IndexBuffer.Indices.Length / 3, material = Material(folder, g.Shader, model, type) });

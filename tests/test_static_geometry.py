@@ -14,7 +14,7 @@ import numpy as np
 import process_metadata
 from scripts import atlas_media
 from static_geometry import Reference
-from static_geometry.build import build, fence_groups
+from static_geometry.build import Extractor, build, fence_groups
 from static_geometry.inputs import collect
 
 
@@ -80,6 +80,16 @@ class ReferenceTest(unittest.TestCase):
         path.mkdir(parents=True)
         (path / "capture.json").write_text(json.dumps(record))
         return path
+
+    def test_shared_prop_archive_participates_in_build_identity(self):
+        for name in ("GTA5.exe", "MeshDetail.dll", "CodeWalker.Core.dll", "Shaders.xml"):
+            (self.base / name).touch()
+        for letter in "acfghijklmnopqrstu":
+            (self.base / f"x64{letter}.rpf").touch()
+        reader = Extractor(Path("dotnet"), self.base / "MeshDetail.dll", self.base, self.base / "Shaders.xml")
+        before = reader.provenance()
+        (self.base / "x64c.rpf").write_bytes(b"changed")
+        self.assertNotEqual(reader.provenance(), before)
 
     def test_append_reuse_relocate_and_verify(self):
         original = self.csv.read_bytes()

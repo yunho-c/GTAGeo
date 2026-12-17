@@ -6,7 +6,28 @@ Use the intact High mesh for structural surfaces. Use the alpha-aware tracer for
 
 The [surface reader](mesh.py) excludes five specific drawables that obstruct measured surfaces in daylight. The rule matches exact asset names and preserves other emissive geometry. It applies to live raycasts, occupancy, and newly exported meshes. Raw triangle streams retain the original group IDs and all drawables.
 
-For an existing intact archive, regenerate training targets in a new directory directly from the saved streams. No game extraction is needed. Previously written PLY, GLB, cached range maps and targets still reflect their original settings. New build profiles and `targets.json` record `excluded_proxy_assets`. Include that list along with the source receipt in downstream cache keys. Use a new reference directory for a fresh build with this filter.
+For just the proxy filter, regenerate training targets in a new directory directly from the saved streams. Previously written PLY, GLB, cached range maps and targets still reflect their original settings. New build profiles and `targets.json` record `excluded_proxy_assets`. Include that list along with the source receipt in downstream cache keys.
+
+## Shared props and cloth
+
+Rebuild from the game archives into a fresh reference directory for these additions. The reader indexes `x64c.rpf` after the existing archives to resolve shared prop definitions, models and textures. Placement maps still come from `x64f.rpf` through `x64u.rpf`. The build inventory includes `x64c.rpf`. The recorded `x64c_placement` count includes objects whose bounds enter the search sphere even if their origins lie outside it.
+
+The reader also follows the intact fragment's cloth references, including the environment cloth list. An aliased drawable contributes only once. A group tagged `cloth: true` represents a separate cloth surface at rest. Reference rays and GLB materials see both sides. The indexed mesh and occupancy input retain one set of triangles. The ordinary frame can share the same shader while keeping its original culling rules. Cloth simulation and damage states are outside this static reference.
+
+### Zero-wind coverage check
+
+This comparison used 36 daylight training cameras, every fourth row and column, calibrated 4× MSAA rays and a 45 m range limit. Both sides used the same proxy exclusions and fence filtering. The baseline used the intact fragment atlas before shared props and cloth. Misses count as failures.
+
+| Sample | Cameras | Before at 9.375 cm | After at 9.375 cm |
+|---|---:|---:|---:|
+| Known omissions | 9 | 98.42% | 99.01% |
+| Other diagnostic scenes | 15 | 95.44% | 95.72% |
+| Separate systematic sample | 12 | 98.23% | 98.35% |
+| All eligible rays | 36 | 97.13% | 97.44% |
+
+Of 10,911,425 eligible rays, 35,045 gained a match and 1,358 lost one at 9.375 cm. At 5 cm, pooled agreement rose from 96.81% to 97.12%. The per-scene unknown archetype counts summed to 809 before and zero after. These samples do not establish map-wide coverage or test-set performance.
+
+The nine diagnostic stations were 32, 216, 288, 1650, 1773–1775, 1809 and 2803. The other scenes were 64, 72, 80, 150, 450, 864, 1050, 1350, 1950, 2054, 2208, 2250, 2336, 2464 and 2550. The separate sample used every 200th station from 101 through 2501, omitting 701 in the excluded RGB batch.
 
 ## Screen RGB first
 
