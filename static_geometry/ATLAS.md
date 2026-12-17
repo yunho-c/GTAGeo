@@ -8,6 +8,21 @@ The repaired reader uses intact fragment geometry, including rigid child transfo
 
 For occupancy and visibility supervision use the [screened training exporter](TRAINING.md). An RGB problem does not invalidate a station's camera centre. The atlas keeps those meshes and marks static views whose RGB hashes are on the exclusion list for review.
 
+## Repaired inventory
+
+The December 17 checksum pass covered all 4,256 stations, 25,622 shared textures and 17,022 original capture associations. Independent checks matched all 5,347 visits, validated every High PLY header and length, and found identical station and sequence tables in both collections. The 33 overlapping pilot scenes matched all 1,186 pilot files by SHA-256.
+
+| Across all 144 sequences | Original | Repaired |
+|---|---:|---:|
+| Visible High triangles | 421,067,365 | 494,762,259 |
+| PLY size | 12.32 GiB | 14.56 GiB |
+| All scene files and shared textures | 154.67 GiB | 166.83 GiB |
+| Shared textures | 25,257 | 25,622 |
+
+The repair added 73,694,894 triangles across 4,114 stations. The other 142 PLYs were byte-identical. Across the overlapping station surveys the reader recovered 243,233 rigid parts and 72,305 skinned parts. It reported zero unsupported fragment poses. These counts include repeat observations of the same asset. See `repair-summary.json`, `repair-comparison.csv` and `pilot-readback.csv` in the repaired directory.
+
+The atlas uses the extractor and visibility rules at `0913ecc`. Later proxy exclusions and the additional shared-prop and cloth recovery are outside this version. Use `build-info.json` to identify the deployed reader. The [tiled comparison](../experiments/world_tiles/ATLAS.md) uses the same version.
+
 ## Original inventory
 
 All 144 sequences have meshes, covering 4,021 training stations and 235 test stations. The December 17 readback verified 25,257 shared textures and all 4,256 meshes. The PLY files contain 421,067,365 triangles and occupy 12.32 GiB of the 154.67 GiB of scene and texture data. Neighbouring stations overlap, so this count includes repeated geometry.
