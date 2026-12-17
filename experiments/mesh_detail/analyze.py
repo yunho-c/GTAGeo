@@ -33,7 +33,7 @@ def read_range(capture, record):
     return depth
 
 
-def sample_rays(record, shape, stride):
+def sample_rays(record, shape, stride, *, sample_offset=None):
     """Reproduce the six-face depth stitch's integer source samples, excluding overlapping seams."""
     h, w = shape
     rows, cols = np.ogrid[:h:stride, :w:stride]
@@ -41,6 +41,8 @@ def sample_rays(record, shape, stride):
     hits = np.zeros(grid[0].shape, np.uint8)
     directions = np.zeros((*hits.shape, 3), np.float32)
     origins = np.zeros_like(directions)
+    if sample_offset is not None:
+        correction = np.ones(hits.shape, np.float32)
     for i, angles in enumerate(get_orientations(6)):
         view = record["views"][i]
         camera = view["camera"]
@@ -58,9 +60,18 @@ def sample_rays(record, shape, stride):
         if (pose.shape != (4, 4) or not np.isfinite(pose).all()
                 or np.linalg.norm(pose[:3, 3] - record["ground_center"]) > .02):
             raise ValueError("The six depth cameras must share the recorded centre")
-        rays = pixels @ (pose[:3, :3] @ np.linalg.inv(camera["K"])).T
+        basis = pose[:3, :3] @ np.linalg.inv(camera["K"])
+        rays = pixels @ basis.T
+        if sample_offset is not None:
+            # The atlas converted axial depth to range using the pixel centre.
+            # Restore axial depth and evaluate the same sample on its subpixel ray.
+            center_length = np.linalg.norm(rays, axis=1)
+            rays += basis[:, :2] @ sample_offset
+            correction[mask] = np.linalg.norm(rays, axis=1) / center_length
         directions[mask] = rays / np.linalg.norm(rays, axis=1, keepdims=True)
         origins[mask] = pose[:3, 3] - record["ground_center"]
+    if sample_offset is not None:
+        return origins, directions, hits == 1, correction
     return origins, directions, hits == 1
 
 
@@ -91,7 +102,7 @@ def family(material):
     return "other"
 
 
-def read_geometry(folder, scene):
+def read_geometry(folder, scene, *, visible=False):
     vertices = np.fromfile(folder / "vertices.f32", "<f4").reshape(-1, 8)
     faces = np.fromfile(folder / "faces.i32", "<i4").reshape(-1, 3)
     groups = scene["groups"]
@@ -104,6 +115,8 @@ def read_geometry(folder, scene):
     materials = [g["material"] for g in groups]
     keep = np.array([m["bucket"] in (0, 3) and "shadow_proxy" not in m["name"]
                      and m["name"] != "cable.sps" for m in materials])[ids]
+    if visible:
+        keep &= np.array([bool(g["renderMask"] & 1) for g in groups])[ids]
     corners = vertices[faces, :3]
     nearest = np.clip(0., corners.min(axis=1), corners.max(axis=1))
     keep &= np.linalg.norm(nearest, axis=1) <= scene["radius"]
@@ -171,7 +184,7 @@ def height_at(texture, uv):
     return ((1 - dy) * row(j) + dy * row(j + 1)) / 255.
 
 
-def trace_panel(vertices, faces, texture):
+def trace_panel(vertices, faces, texture, *, supersample=1):
     """Trace tiled alpha at mip 0, clip to a planar UV footprint and triangulate its holes."""
     import cv2
     import shapely as sh
@@ -192,11 +205,16 @@ def trace_panel(vertices, faces, texture):
     # Pixel centres live at half-integers in the UV footprint.
     y, x = np.ogrid[:height, :width]
     mask = texture[(y + int(origin[1])) % h, (x + int(origin[0])) % w]
+    if supersample not in (1, 2, 4, 8) or width * height * supersample**2 > 110_000_000:
+        raise ValueError("Choose a smaller contour grid")
+    if supersample > 1:
+        mask = cv2.resize(mask, (width * supersample, height * supersample), interpolation=cv2.INTER_LINEAR)
     contours, tree = cv2.findContours((mask >= 128).astype(np.uint8), cv2.RETR_CCOMP,
                                       cv2.CHAIN_APPROX_SIMPLE)
     if tree is None:
         raise ValueError("No opaque pixels in panel")
-    rings = [cv2.approxPolyDP(c, .65, True).reshape(-1, 2) + .5 for c in contours]
+    tolerance = max(.65, .18 * supersample)
+    rings = [(cv2.approxPolyDP(c, tolerance, True).reshape(-1, 2) + .5) / supersample for c in contours]
     shapes = []
     for i, (_, _, child, parent) in enumerate(tree[0]):
         if parent >= 0 or len(rings[i]) < 3:
@@ -310,17 +328,31 @@ def trial(folder, scene, vertices, faces, ids, index, levels, origins, rays, ref
     return result
 
 
-def analyze(folder, stride, export, trials=(), levels=3, alpha=False, trace=()):
-    scene = json.loads((folder / "scene.json").read_text())
+def capture_samples(scene, stride, sample_zero=False):
     capture = Path(scene["capture"])
     record = json.loads((capture / "capture.json").read_text(encoding="utf-8-sig"))
     if not np.allclose(record["ground_center"], scene["center"], atol=.0005, rtol=0):
         raise ValueError("Mesh and range capture have different centres")
     depth = read_range(capture, record)
-    origins, directions, valid = sample_rays(record, depth.shape, stride)
+    if sample_zero:
+        counts = [p.get("samples") for p in record.get("depth_projections", [])]
+        if counts != [4] * 6:
+            raise ValueError("Calibrated only for these 4x sample-zero captures")
+        origins, directions, valid, scale = sample_rays(
+            record, depth.shape, stride, sample_offset=(-2/16, -6/16))
+    else:
+        origins, directions, valid = sample_rays(record, depth.shape, stride)
     reference = depth[::stride, ::stride]
     valid &= (reference > 0) & (reference <= scene["radius"])
     origins, directions, reference = origins[valid], directions[valid], reference[valid]
+    if sample_zero:
+        reference = reference * scale[valid]
+    return record, origins, directions, reference
+
+
+def analyze(folder, stride, export, trials=(), levels=3, alpha=False, trace=(), sample_zero=False):
+    scene = json.loads((folder / "scene.json").read_text())
+    record, origins, directions, reference = capture_samples(scene, stride, sample_zero)
     vertices, faces, ids = read_geometry(folder, scene)
     if not len(faces) or not len(reference):
         raise ValueError("No local mesh or range samples")
@@ -332,7 +364,7 @@ def analyze(folder, stride, export, trials=(), levels=3, alpha=False, trace=()):
     groups = scene["groups"]
     kinds = np.array([family(g["material"]) for g in groups])
     matched = np.abs(ranges[paired] - reference[paired]) <= .05
-    stats = dict(station=record["station_id"], stride=stride, radius_m=scene["radius"],
+    stats = dict(station=record["station_id"], stride=stride, sample_zero=sample_zero, radius_m=scene["radius"],
                  counts=scene["counts"], triangles=len(faces), valid_rays=len(reference),
                  paired=errors(ranges[paired], reference[paired]),
                  hit_by_family=dict(Counter(kinds[group])),
@@ -356,7 +388,8 @@ def analyze(folder, stride, export, trials=(), levels=3, alpha=False, trace=()):
         visible = (intersect >= 0) & (changed <= scene["radius"])
         affected = paired & masked[hit]
         common = affected & visible
-        comparison = dict(stride=stride, levels=None if trace else levels, trace=trace, threshold=.5, triangles=len(f),
+        comparison = dict(stride=stride, sample_zero=sample_zero, levels=None if trace else levels,
+                          trace=trace, threshold=.5, triangles=len(f),
                           input_masked_faces=int(masked.sum()), valid_rays=len(reference),
                           base=stats["paired"], cutout=errors(changed[visible], reference[visible]),
                           base_mask_hits=int(affected.sum()), new_misses=int((affected & ~visible).sum()),
@@ -375,6 +408,7 @@ def analyze(folder, stride, export, trials=(), levels=3, alpha=False, trace=()):
         result = trial(folder, scene, vertices, faces, ids, index, levels, origins[chosen],
                        directions[chosen], reference[chosen], ranges[chosen])
         result["stride"] = stride
+        result["sample_zero"] = sample_zero
         path = folder / f"trial-{index}-L{levels}.json"
         path.write_text(json.dumps(result, indent=2) + "\n")
         print(path, result["relief"], flush=True)
@@ -387,6 +421,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", nargs="+", type=Path)
     parser.add_argument("--stride", type=int, default=4)
+    parser.add_argument("--sample-zero", action="store_true", help="Use calibrated 4x MSAA sample-zero rays")
     parser.add_argument("--export", action="store_true", help="Write the local High mesh as a PLY")
     parser.add_argument("--trial", type=int, action="append", default=[], help="Group index from audit.json")
     modes = parser.add_mutually_exclusive_group()
@@ -399,4 +434,5 @@ if __name__ == "__main__":
     if (args.trial or args.trace) and (len(args.folders) != 1 or min(args.trial + args.trace) < 0):
         parser.error("Select one station folder and nonnegative trial group IDs")
     for directory in args.folders:
-        analyze(directory, args.stride, args.export, args.trial, args.levels, args.cutouts, args.trace)
+        analyze(directory, args.stride, args.export, args.trial, args.levels, args.cutouts, args.trace,
+                args.sample_zero)

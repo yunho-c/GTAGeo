@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml.Linq;
 using CodeWalker.GameFiles;
@@ -21,9 +22,15 @@ class Extract
             foreach (var e in Entries(child)) yield return e;
     }
 
-    static IEnumerable<RpfEntry> Archives(string game)
+    static IEnumerable<RpfEntry> Archives(string game, bool rich)
     {
         GTA5Keys.LoadFromPath(game);
+        if (rich)
+        {
+            var common = new RpfFile(Path.Combine(game, "x64a.rpf"), "x64a.rpf");
+            common.ScanStructure(_ => { }, error => throw new InvalidDataException(error));
+            foreach (var e in Entries(common).Where(e => e.NameLower == "mapdetail.ytd")) yield return e;
+        }
         for (char id = 'f'; id <= 'u'; id++)
         {
             var name = $"x64{id}.rpf";
@@ -37,21 +44,53 @@ class Extract
     readonly Dictionary<uint, RpfEntry> models = new(), dictionaries = new(), textures = new();
     readonly Dictionary<uint, string> shaders;
     readonly List<RpfEntry> maps = new();
-    readonly Dictionary<uint, Drawable> loaded = new();
+    readonly Dictionary<uint, RpfEntry> fragments = new();
+    readonly Dictionary<uint, uint> parents = new();
+    readonly Dictionary<uint, List<uint>> highTextures = new();
+    readonly Dictionary<uint, DrawableBase> loaded = new();
+    readonly bool rich;
+    readonly bool interiors;
+    readonly string root;
+    readonly HashSet<string> references;
 
-    Extract(string game, string xml)
+    Extract(string game, string xml, string root, bool rich, bool includeFragments, bool interiors,
+            HashSet<string> references)
     {
+        this.rich = rich;
+        this.interiors = interiors;
+        this.root = root;
+        this.references = references;
         shaders = XDocument.Load(xml).Descendants("FileName").Elements("Item")
             .Select(x => x.Value).Distinct().ToDictionary(s => JenkHash.GenHash(s.ToLowerInvariant()));
-        foreach (var e in Archives(game))
+        foreach (var shader in shaders.Values)
+        {
+            JenkIndex.Ensure(shader.ToLowerInvariant());
+            JenkIndex.Ensure(Path.GetFileNameWithoutExtension(shader).ToLowerInvariant());
+        }
+        foreach (var e in Archives(game, rich))
         {
             uint Key() => JenkHash.GenHash(e.GetShortNameLower());
             switch (Path.GetExtension(e.NameLower))
             {
                 case ".ymap": maps.Add(e); break;
                 case ".ydr": models.TryAdd(Key(), e); break;
+                case ".yft" when includeFragments: fragments.TryAdd(Key(), e); break;
                 case ".ydd": dictionaries.TryAdd(Key(), e); break;
                 case ".ytd": textures.TryAdd(Key(), e); break;
+                case ".ymt" when rich && e.NameLower == "gtxd.ymt":
+                    foreach (var link in RpfFile.GetFile<GtxdFile>(e).TxdRelationships)
+                        parents[JenkHash.GenHash(link.Key.ToLowerInvariant())] =
+                            JenkHash.GenHash(link.Value.ToLowerInvariant());
+                    break;
+                case ".ymf" when rich && e.NameLower == "_manifest.ymf":
+                    var manifest = RpfFile.GetFile<YmfFile>(e);
+                    foreach (var link in manifest.HDTxdAssetBindings ?? Array.Empty<CHDTxdAssetBinding>())
+                    {
+                        uint key = JenkHash.GenHash(link.targetAsset.ToString().ToLowerInvariant());
+                        if (!highTextures.TryGetValue(key, out var list)) highTextures[key] = list = new();
+                        list.Add(JenkHash.GenHash(link.HDTxd.ToString().ToLowerInvariant()));
+                    }
+                    break;
                 case ".ytyp":
                     var file = RpfFile.GetFile<YtypFile>(e);
                     foreach (var t in file.AllArchetypes ?? Array.Empty<Archetype>()) types[t.Hash] = t;
@@ -60,34 +99,96 @@ class Extract
         }
     }
 
-    Drawable Model(Archetype type, out RpfEntry source)
+    DrawableBase Model(Archetype type, out RpfEntry source)
     {
         var hash = type.BaseArchetypeDef.assetName.Hash;
         bool inDict = dictionaries.TryGetValue(type.DrawableDict, out source);
-        if (!inDict && !models.TryGetValue(hash, out source)) return null;
+        if (!inDict && !models.TryGetValue(hash, out source) && !fragments.TryGetValue(hash, out source))
+            return null;
         if (!loaded.TryGetValue(type.Hash, out var model))
         {
-            model = inDict ? RpfFile.GetFile<YddFile>(source).Dict.GetValueOrDefault(hash)
-                           : RpfFile.GetFile<YdrFile>(source).Drawable;
+            if (inDict) model = RpfFile.GetFile<YddFile>(source).Dict.GetValueOrDefault(hash);
+            else if (source.NameLower.EndsWith(".yft"))
+                model = RpfFile.GetFile<YftFile>(source).Fragment?.Drawable;
+            else
+            {
+                var ydr = RpfFile.GetFile<YdrFile>(source);
+                model = ydr.Drawable;
+                if (references.Remove(source.NameLower))
+                {
+                    var path = Path.Combine(root, "reference");
+                    Directory.CreateDirectory(path);
+                    File.WriteAllText(Path.Combine(path, source.NameLower + ".xml"), YdrXml.GetXml(ydr, path));
+                }
+            }
             loaded[type.Hash] = model;
         }
         return model;
     }
 
-    // Resolve named textures only. Never guess a terrain layer or a parent dictionary.
+    // Only follow named dependencies. Never search unrelated dictionaries for similar names.
     readonly Dictionary<string, object> channels = new();
-    object Channel(string folder, TextureBase sampler, Drawable model, Archetype type, bool alpha)
+    readonly Dictionary<uint, TextureDictionary> textureCache = new();
+    readonly Dictionary<string, object> images = new();
+    IEnumerable<uint> Dependencies(Archetype type, bool detail)
+    {
+        uint key = type.TextureDict;
+        var seen = new HashSet<uint>();
+        if (highTextures.TryGetValue(type.BaseArchetypeDef.assetName, out var bindings))
+            foreach (var hd in bindings) yield return hd;
+        while (key != 0 && seen.Add(key))
+        {
+            if (highTextures.TryGetValue(key, out var levels))
+                foreach (var hd in levels) yield return hd;
+            yield return key;
+            if (!parents.TryGetValue(key, out key)) break;
+        }
+        if (detail) yield return JenkHash.GenHash("mapdetail");
+    }
+
+    Texture Resolve(TextureBase sampler, DrawableBase model, Archetype type, out string source)
+    {
+        uint key = JenkHash.GenHash(sampler.Name.ToLowerInvariant());
+        var texture = sampler as Texture ?? model.ShaderGroup.TextureDictionary?.Lookup(key);
+        source = "embedded";
+        bool detail = rich && sampler.Name.StartsWith("env_", StringComparison.OrdinalIgnoreCase);
+        foreach (var dep in Dependencies(type, detail).Distinct())
+        {
+            if (!textures.TryGetValue(dep, out var entry)) continue;
+            if (!textureCache.TryGetValue(dep, out var dict))
+            {
+                if (textureCache.Count >= 32) textureCache.Clear();
+                textureCache[dep] = dict = RpfFile.GetFile<YtdFile>(entry).TextureDict;
+            }
+            var candidate = dict?.Lookup(key);
+            if (candidate?.Data == null || (texture?.Data != null &&
+                candidate.Width * candidate.Height <= texture.Width * texture.Height)) continue;
+            texture = candidate;
+            source = entry.Path;
+        }
+        return texture?.Data == null ? null : texture;
+    }
+
+    object Image(TextureBase sampler, DrawableBase model, Archetype type)
+    {
+        string key = $"{type.Hash.Hash:x8}-{sampler.Name.ToLowerInvariant()}";
+        if (images.TryGetValue(key, out var known)) return known;
+        var texture = Resolve(sampler, model, type, out var source);
+        if (texture == null) return images[key] = null;
+        var bytes = DDSIO.GetDDSFile(texture);
+        string file = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() + ".dds";
+        var path = Path.Combine(root, "textures", file);
+        if (!File.Exists(path)) File.WriteAllBytes(path, bytes);
+        return images[key] = new { file, source, width = texture.Width, height = texture.Height,
+                                  format = texture.Format.ToString(), levels = texture.Levels };
+    }
+
+    object Channel(string folder, TextureBase sampler, DrawableBase model, Archetype type, bool alpha)
     {
         uint key = JenkHash.GenHash(sampler.Name.ToLowerInvariant());
         string id = $"{type.Hash.Hash:x8}-{key:x8}" + (alpha ? "-alpha" : "");
         if (channels.TryGetValue(id, out var known)) return known;
-        var texture = sampler as Texture ?? model.ShaderGroup.TextureDictionary?.Lookup(key);
-        string source = "embedded";
-        if (texture?.Data == null && textures.TryGetValue(type.TextureDict, out var entry))
-        {
-            texture = RpfFile.GetFile<YtdFile>(entry).TextureDict?.Lookup(key);
-            source = entry.Path;
-        }
+        var texture = Resolve(sampler, model, type, out string source);
         if (texture?.Data == null) return channels[id] = null;
         var pixels = DDSIO.GetPixels(texture, 0);
         int count = texture.Width * texture.Height;
@@ -109,11 +210,16 @@ class Extract
                                    format = texture.Format.ToString(), min = gray.Min(), max = gray.Max() };
     }
 
-    object Material(string folder, ShaderFX shader, Drawable model, Archetype type)
+    static float[] Components(Vector4 v) => new[] { v.X, v.Y, v.Z, v.W };
+    static float[] Components(Vector3 v) => new[] { v.X, v.Y, v.Z };
+
+    object Material(string folder, ShaderFX shader, DrawableBase model, Archetype type)
     {
         var name = shaders.GetValueOrDefault(shader.FileName, $"0x{shader.FileName.Hash:x8}");
         var samplers = new Dictionary<string, string>();
         var parameters = new Dictionary<string, float>();
+        var vectors = new Dictionary<string, object>();
+        var maps = new Dictionary<string, object>();
         var block = shader.ParametersList;
         object height = null, alpha = null;
         for (int i = 0; i < block.Parameters.Length; i++)
@@ -123,17 +229,40 @@ class Extract
             if (data is TextureBase tex && !string.IsNullOrEmpty(tex.Name))
             {
                 samplers[key.ToString()] = tex.Name;
+                if (rich) maps[key.ToString()] = Image(tex, model, type);
                 if (key == ShaderParamNames.heightSampler && shader.RenderBucket == 0)
                     height = Channel(folder, tex, model, type, false);
                 if (key == ShaderParamNames.DiffuseSampler && shader.RenderBucket == 3 &&
                     (name.Contains("cutout") || name.StartsWith("trees_") && !name.Contains("shadow")))
                     alpha = Channel(folder, tex, model, type, true);
             }
+            if (rich && data is Vector4 vec) vectors[key.ToString()] = Components(vec);
+            if (rich && data is Vector4[] array) vectors[key.ToString()] = array.Select(Components).ToArray();
             if (data is Vector4 v && (key.ToString().StartsWith("height") ||
                 key == ShaderParamNames.useTessellation || key == ShaderParamNames.bumpiness))
                 parameters[key.ToString()] = v.X;
         }
-        return new { name, bucket = shader.RenderBucket, samplers, parameters, height, alpha };
+        return new { name, bucket = shader.RenderBucket, samplers, parameters, height, alpha, vectors, maps };
+    }
+
+    // Keep original local-space vertex values, even for channels the depth pass ignores.
+    static object RecordSource(BinaryWriter raw, DrawableGeometry g, YmapEntityDef e, int firstVertex)
+    {
+        var v = g.VertexData;
+        int bytes = checked(v.VertexCount * v.VertexStride);
+        if (v.VertexStride != v.Info.Stride || v.VertexBytes.Length < bytes)
+            throw new InvalidDataException("Vertex declaration does not match buffer");
+        var layout = new Dictionary<string, object>();
+        for (int j = 0; j < 16; j++)
+            if ((v.Info.Flags & (1 << j)) != 0)
+                layout[((VertexSemantics)j).ToString()] = new {
+                    offset = v.Info.GetComponentOffset(j), type = v.Info.GetComponentType(j).ToString() };
+        long offset = raw.BaseStream.Position;
+        raw.Write(v.VertexBytes, 0, bytes);
+        var q = e.Orientation;
+        return new { offset, stride = v.VertexStride, count = v.VertexCount, firstVertex, layout,
+                     position = Components(e.Position), scale = Components(e.Scale),
+                     rotation = new[] { q.X, q.Y, q.Z, q.W }, shader = g.ShaderID };
     }
 
     static void WriteVector(BinaryWriter writer, Vector3 v)
@@ -143,7 +272,7 @@ class Extract
 
     // Vertices are local to ground_center, in the same world axes, to preserve millimetres.
     static bool Geometry(BinaryWriter vertices, BinaryWriter indices, YmapEntityDef entity,
-                         Vector3 center, DrawableGeometry geometry)
+                         double[] center, DrawableGeometry geometry)
     {
         var data = geometry.VertexData;
         var ix = geometry.IndexBuffer.Indices;
@@ -151,17 +280,25 @@ class Extract
             throw new InvalidDataException("Invalid triangle indices");
         int start = checked((int)(vertices.BaseStream.Position / 32));
         const int uv = (int)VertexSemantics.TexCoord0, normal = (int)VertexSemantics.Normal;
-        bool hasUV = (data.Info.Flags & (1 << uv)) != 0 && data.Info.GetComponentType(uv) == VertexComponentType.Float2;
-        bool hasNormal = (data.Info.Flags & (1 << normal)) != 0 && data.Info.GetComponentType(normal) == VertexComponentType.Float3;
+        var uvType = data.Info.GetComponentType(uv);
+        var normalType = data.Info.GetComponentType(normal);
+        bool hasUV = (data.Info.Flags & (1 << uv)) != 0 &&
+            (uvType == VertexComponentType.Float2 || uvType == VertexComponentType.Half2);
+        bool hasNormal = (data.Info.Flags & (1 << normal)) != 0 &&
+            (normalType == VertexComponentType.Float3 || normalType == VertexComponentType.RGBA8SNorm);
+        var delta = new Vector3((float)(entity.Position.X - center[0]), (float)(entity.Position.Y - center[1]),
+                                (float)(entity.Position.Z - center[2]));
         bool usable = hasUV && hasNormal;
         for (int i = 0; i < data.VertexCount; i++)
         {
             var p = data.GetVector3(i, (int)VertexSemantics.Position);
-            var n = hasNormal ? data.GetVector3(i, normal) : Vector3.Zero;
-            var t = hasUV ? data.GetVector2(i, uv) : Vector2.Zero;
+            var n = !hasNormal ? Vector3.Zero : normalType == VertexComponentType.RGBA8SNorm ?
+                (Vector3)data.GetRGBA8SNorm(i, normal) : data.GetVector3(i, normal);
+            var t = !hasUV ? Vector2.Zero : uvType == VertexComponentType.Half2 ?
+                (Vector2)data.GetHalf2(i, uv) : data.GetVector2(i, uv);
             if (!float.IsFinite(t.X) || !float.IsFinite(t.Y)) { usable = false; t = Vector2.Zero; }
             if (n.LengthSquared() < 0.01f) usable = false;
-            WriteVector(vertices, Vector3.Transform(p * entity.Scale, entity.Orientation) + (entity.Position - center));
+            WriteVector(vertices, Vector3.Transform(p * entity.Scale, entity.Orientation) + delta);
             WriteVector(vertices, Vector3.Normalize(Vector3.Transform(n / entity.Scale, entity.Orientation)));
             vertices.Write(t.X); vertices.Write(t.Y);
         }
@@ -177,26 +314,48 @@ class Extract
         return count;
     }
 
+    IEnumerable<YmapEntityDef> Entities(YmapFile map, Vector3 center, float radius)
+    {
+        foreach (var e in map.AllEntities)
+        {
+            if (!interiors || !e.IsMlo || !types.TryGetValue(e.CEntityDef.archetypeName, out var type)
+                || !(type is MloArchetype))
+            {
+                yield return e;
+                continue;
+            }
+            var local = Vector3.Transform(center - e.Position, Quaternion.Invert(e.Orientation));
+            if (Vector3.Distance(local, Vector3.Clamp(local, type.BBMin * e.Scale, type.BBMax * e.Scale)) > radius)
+                continue;
+            // Use only the base interior. Runtime choices of optional sets are unknown.
+            e.SetArchetype(type);
+            e.MloInstance.UpdateEntities();
+            foreach (var child in e.MloInstance.Entities ?? Array.Empty<YmapEntityDef>()) yield return child;
+        }
+    }
+
     void Survey(string folder, float radius, string capture)
     {
         using var record = JsonDocument.Parse(File.ReadAllText(Path.Combine(capture, "capture.json")));
-        var xyz = record.RootElement.GetProperty("ground_center").EnumerateArray().Select(v => v.GetSingle()).ToArray();
-        var center = new Vector3(xyz[0], xyz[1], xyz[2]);
+        var xyz = record.RootElement.GetProperty("ground_center").EnumerateArray().Select(v => v.GetDouble()).ToArray();
+        var center = new Vector3((float)xyz[0], (float)xyz[1], (float)xyz[2]);
         if (Directory.Exists(folder)) throw new IOException("Choose a fresh output folder: " + folder);
         Directory.CreateDirectory(folder);
+        if (rich) Directory.CreateDirectory(Path.Combine(root, "textures"));
         channels.Clear();
         var groups = new List<object>();
         var counts = new Dictionary<string, int>();
         void Count(string key) => counts[key] = counts.GetValueOrDefault(key) + 1;
         using var vertices = new BinaryWriter(File.Create(Path.Combine(folder, "vertices.f32")));
         using var indices = new BinaryWriter(File.Create(Path.Combine(folder, "faces.i32")));
+        using var raw = rich ? new BinaryWriter(File.Create(Path.Combine(folder, "source.bin"))) : null;
         foreach (var file in maps)
         {
             var map = RpfFile.GetFile<YmapFile>(file);
             var bounds = map.CMapData;
             if (map.AllEntities == null || Vector3.Distance(center, Vector3.Clamp(center,
                     bounds.entitiesExtentsMin, bounds.entitiesExtentsMax)) > radius) continue;
-            foreach (var e in map.AllEntities)
+            foreach (var e in Entities(map, center, radius))
             {
                 var level = e.CEntityDef.lodLevel;
                 if (level != Lod.LODTYPES_DEPTH_HD && level != Lod.LODTYPES_DEPTH_ORPHANHD) continue;
@@ -222,9 +381,12 @@ class Extract
                     foreach (var g in part.Geometries)
                     {
                         if (g.Shader == null || g.VertexData == null) { Count("missing_geometry_data"); continue; }
-                        var usable = Geometry(vertices, indices, e, center, g);
-                        groups.Add(new { map = file.NameLower, entity = e.Index, asset = source.NameLower,
-                            hash = type.Hash.Hash, level = level.ToString(), lodTriangles, usable,
+                        var stream = rich ? RecordSource(raw, g, e, checked((int)(vertices.BaseStream.Position / 32))) : null;
+                        var usable = Geometry(vertices, indices, e, xyz, g);
+                        groups.Add(new { map = file.NameLower, entity = e.Index, interior = e.MloParent?.Index,
+                            asset = source.NameLower,
+                            hash = type.Hash.Hash, level = level.ToString(), lodTriangles, usable, stream,
+                            renderMask = part.RenderMask,
                             triangles = g.IndexBuffer.Indices.Length / 3, material = Material(folder, g.Shader, model, type) });
                     }
                 }
@@ -241,11 +403,19 @@ class Extract
         if (args.Length < 5) throw new ArgumentException("game_dir Shaders.xml output_dir radius_m capture_dir [...]");
         float radius = float.Parse(args[3], CultureInfo.InvariantCulture);
         if (!float.IsFinite(radius) || radius <= 0) throw new ArgumentOutOfRangeException("radius_m");
-        var reader = new Extract(args[0], args[1]);
-        foreach (var capture in args.Skip(4))
+        var options = args.Skip(4).Where(s => s.StartsWith("--")).ToArray();
+        if (options.Any(s => s != "--rich" && s != "--fragments" && s != "--interiors" && !s.StartsWith("--reference=")))
+            throw new ArgumentException("Unknown option");
+        var references = options.Where(s => s.StartsWith("--reference=")).SelectMany(s => s.Substring(12).Split(','))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var reader = new Extract(args[0], args[1], args[2], options.Contains("--rich"),
+                                 options.Contains("--fragments"), options.Contains("--interiors"), references);
+        foreach (var capture in args.Skip(4).Except(options))
         {
             var dir = new DirectoryInfo(capture);
             reader.Survey(Path.Combine(args[2], dir.Parent.Name, dir.Name), radius, dir.FullName);
         }
+        if (references.Count > 0)
+            throw new InvalidDataException("Did not find requested YDRs: " + string.Join(", ", references));
     }
 }

@@ -1,4 +1,13 @@
-# Static mesh pilot for GTAGeo
+# Static mesh experiments for GTAGeo
+
+**Start with [the direct Sollumz comparison and revised exports](QUALITY.md).** The newer experiment
+tests High geometry in Blender, fixes the depth sampling position, and supplies portable GLBs, packed
+Blender scenes and explicit gate openings. Its local index is [quality/RESULTS.md](../../data/mesh-probe/quality/RESULTS.md).
+
+## Historical pilot
+
+The measurements below used pixel-centre rays. Correcting for the capture's 4× MSAA sample
+eliminated the apparent benefit of moving the rails. Keep the original rail geometry.
 
 Use the High mesh as the depth reference. The most productive refinement in this run was tracing the opacity masks on planar chain-link gates. Keep the displaced surfaces separate for inspection.
 
@@ -37,7 +46,7 @@ The following local experiments compare median absolute radial error in mm on ra
 | 00390 / 517 | Rail surface, PXM | 3,762 | 52.77 | 11.30 | 16.01 |
 | 00410 / 415 | Rail surface, PXM | 1,650 | 60.91 | 12.29 | 15.74 |
 
-The rail result is consistent with an approximately −8 mm offset along the normals. The textured variation did worse than that simple control. Some grazing and occluded rail samples still differ by metres. These comparisons cannot establish the engine's exact shader equations. The local settings file showed tessellation at zero during inspection. Historical per-frame tessellation settings were unavailable.
+The apparent −8 mm rail offset in this pilot was a sampling artifact. The newer measurements supersede it. These comparisons cannot establish the engine's exact shader equations. The local settings file showed tessellation at zero during inspection. Historical per-frame tessellation settings were unavailable.
 
 ## Inspect the saved results
 
