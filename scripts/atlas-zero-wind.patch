@@ -1,0 +1,10 @@
+--- a/mod/DataGenerator.cs
++++ b/mod/DataGenerator.cs
+@@ -97,6 +97,7 @@
+         public bool ExportOpenCVCameras { get; set; }
+         public bool MapPanoramasGroundOnly { get; set; }
+         public bool StaticScene { get; set; }
++        public bool ZeroWind { get; set; } = true;
+         public bool GenerateRGB { get; set; }
+         public bool GenerateDepth { get; set; }
+         public bool GenerateStencil { get; set; }

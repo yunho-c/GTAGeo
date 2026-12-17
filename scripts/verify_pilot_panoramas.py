@@ -1,6 +1,7 @@
 """Verify each checkpoint and publish just its stitched RGB and metric range."""
 import csv
 import io
+import math
 import os
 from pathlib import Path
 import shutil
@@ -48,12 +49,24 @@ def stencil_channel(data):
     raise ValueError(f"Ambiguous stencil channels: {data.shape}")
 
 
-def static_quality(ground, prefix, heads):
+def static_quality(ground, prefix, heads, *, zero_wind=True):
     """Count unblended class samples on the six range faces, not duplicated RGB views."""
     evidence = (ground / (prefix + "_static.csv")).read_text(encoding="utf-8-sig")
-    frames, sweeps, vehicles, peds, views = map(int, evidence.strip().split(","))
+    fields = evidence.strip().split(",")
+    frames, sweeps, vehicles, peds, views = map(int, fields[:5])
     if views != 18 or frames < views or sweeps < views:
         raise ValueError("Static scene did not run across all headings")
+    if len(fields) != (8 if zero_wind else 5):
+        raise ValueError("Wind evidence does not match the static capture settings")
+    wind = dict(target_mps=None)
+    if zero_wind:
+        checks = int(fields[5])
+        before, after = map(float, fields[6:])
+        # One readback at each view boundary and every tick inside a view.
+        if (not 3 * views <= checks <= frames + 2 * views
+                or not math.isfinite(before) or before < 0 or not 0 <= after <= .001):
+            raise ValueError("Invalid zero-wind readback")
+        wind = dict(target_mps=0, checks=checks, max_before_mps=before, max_after_mps=after)
     counts = np.zeros(256, dtype=np.int64)
     channels = {}
     for head in heads[:6]:
@@ -67,7 +80,7 @@ def static_quality(ground, prefix, heads):
     if np.count_nonzero(counts) < 2:
         raise ValueError("Degenerate stencil readback")
     actors = int(counts[1] + counts[2])
-    return dict(frames=frames, sweeps=sweeps, vehicle_hides=vehicles, ped_hides=peds,
+    return dict(frames=frames, sweeps=sweeps, vehicle_hides=vehicles, ped_hides=peds, wind=wind,
                 views=views, samples=int(counts.sum()), actor_pixels=actors, channels=channels,
                 flagged_pixels=int(counts[np.isin(np.arange(256) & 15, (1, 2))].sum()),
                 histogram={str(k): int(counts[k]) for k in np.flatnonzero(counts)})
@@ -80,6 +93,7 @@ def clear_prefix(ground, prefix):
 
 
 def publish(session, output, pair, prefix, heads):
+    import tomllib
     from export_metric_depth import metric_image, write_metric_image
     from panorama_cache import stitch
     from tests.verify_live_pilot import camera
@@ -100,14 +114,17 @@ def publish(session, output, pair, prefix, heads):
     offset_m = float(np.linalg.norm(centers[0] - pair["baseline_center"]))
     if offset_m > POSE_TOLERANCE_M:
         raise ValueError(f"{prefix}: camera is {offset_m:.3f} m from archived center")
-    quality = static_quality(ground, prefix, heads) if pair.get("static_scene") else None
+    config = tomllib.loads((session / "config.local.toml").read_text())
+    quality = None
+    if pair.get("static_scene"):
+        quality = static_quality(ground, prefix, heads, zero_wind=config["Generation"].get("ZeroWind", True))
     if quality and quality["flagged_pixels"] and pair.get("attempt", 1) == 1:
         save(session / (prefix + "-retry.json"), dict(pair=pair, qc=quality, time=time.time()))
         clear_prefix(ground, prefix)
         print(f"Retry {pair['station']} {pair['condition']}, {quality['flagged_pixels']} suspect samples", flush=True)
         return False
     stitch_meta = load(ground / (prefix + "_rgb-stitch.json"))
-    jxl = uses_jxl(session)
+    jxl = config["Panorama"].get("AtlasFormat") == "jxl"
     if quality and not jxl:
         raise ValueError("The static pilot requires JPEG XL")
     if jxl and stitch_meta.get("encoding") != atlas_media.RGB_ENCODING:
@@ -153,6 +170,7 @@ def publish(session, output, pair, prefix, heads):
         if jxl:
             record["range_encoding"] = encoding
         if quality:
+            record["wind"] = quality.pop("wind")
             record.update(static_scene=quality, attempt=pair["attempt"],
                           needs_review=bool(quality["flagged_pixels"]))
         atlas_media.media_names(record)
@@ -173,11 +191,6 @@ def publish(session, output, pair, prefix, heads):
     clear_prefix(ground, prefix)
     print(f"Verified {pair['station']} {pair['condition']}, baseline pose delta {offset_m:.3f} m", flush=True)
     return True
-
-
-def uses_jxl(session):
-    import tomllib
-    return tomllib.loads((session / "config.local.toml").read_text())["Panorama"].get("AtlasFormat") == "jxl"
 
 
 def monitor(session, output, runtime, worker, on_verified=None, check_progress=None):

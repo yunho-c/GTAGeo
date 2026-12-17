@@ -33,7 +33,7 @@ class StaticPilotTest(unittest.TestCase):
             root = Path(tmp)
             heads = list("NSEWUD")
             log = root / "example_static.csv"
-            log.write_text("900,200,10,20,18")
+            log.write_text("900,200,10,20,18,287,0.1,0")
             for h in heads:
                 save(root / f"example{h}_projection.json", {"clear_stencil":7} if h=="U" else {})
             gray = np.zeros((1024,1024), np.uint8)
@@ -46,12 +46,30 @@ class StaticPilotTest(unittest.TestCase):
             self.assertEqual(result["actor_pixels"], 10)
             self.assertEqual(result["flagged_pixels"], 15)
             self.assertEqual(result["channels"]["U"], 3)
+            self.assertEqual(result["wind"], dict(target_mps=0, checks=287, max_before_mps=.1, max_after_mps=0))
             up[0,0,:] = 0
             with patch.object(verify.cv2,"imread",side_effect=faces), self.assertRaises(ValueError):
                 verify.static_quality(root,"example",heads)
             log.write_text("0,0,0,0,18")
             with self.assertRaises(ValueError):
                 verify.static_quality(root,"example",heads)
+
+    def test_wind_evidence_and_opt_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root / "test_static.csv"
+            header = "600,150,1,2,18"
+            heads = list("NSEWUD")
+            for suffix in ("", ",1,0,0", ",637,0,0", ",287,0,0.5", ",287,nan,0", ",287,0,nan"):
+                log.write_text(header + suffix)
+                with self.assertRaisesRegex(ValueError, "(?i)wind"):
+                    verify.static_quality(root, "test", heads)
+            log.write_text(header)
+            face = np.zeros((1024,1024), np.uint8)
+            face[0,0] = 7
+            with patch.object(verify.cv2, "imread", return_value=face), patch.object(verify, "load", return_value={}):
+                stats = verify.static_quality(root, "test", heads, zero_wind=False)
+            self.assertIsNone(stats["wind"]["target_mps"])
 
     def test_common_support_and_thresholds(self):
         v = np.array([2500,2500,2500,2500,2500,2500],np.int32)
@@ -106,6 +124,11 @@ class StaticPilotTest(unittest.TestCase):
                 self.assertTrue(cfg["MapPanoramasGroundOnly"])
                 self.assertEqual(cfg.get("StaticScene",False),enabled)
                 self.assertEqual(cfg["GenerateStencil"],enabled)
+                self.assertEqual(cfg.get("ZeroWind",False),enabled)
+            with (rt/"template.toml").open("a") as config:
+                config.write("ZeroWind = false\n")
+            session = prepare([], rt, static_scene=True)
+            self.assertFalse(tomllib.loads((session/"config.local.toml").read_text())["Generation"]["ZeroWind"])
 
     def test_repeated_overlay(self):
         rng = np.random.default_rng(8)

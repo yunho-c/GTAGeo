@@ -279,6 +279,8 @@ The O16W production pilot uses `scripts/run_atlas_pilot.py` with the O16W atlas 
 
 Set `StaticScene = true` under `[Generation]` for offline Story Mode free roam. This is off by default. During map panorama batches, a second script suppresses traffic, parked vehicles and pedestrian spawns on every frame. It also hides loaded vehicles and non-player characters before each view. At the end of the batch it restores visibility for surviving entities. It leaves objects, foliage, water, weather effects, shadows and changes in level of detail outside the suppression checks.
 
+Static captures default to `ZeroWind = true` under `[Generation]`. The guard sets wind to 0 m/s each frame and at both ends of each view. It restores weather-driven wind when the batch stops. Set `ZeroWind = false` in the capture configuration or the private runtime template to keep natural wind. Non-static captures leave wind alone. New static pilot records include the wind target, check count and peak readings in `capture.json` when enabled. Foliage can still move at zero wind.
+
 The bounded pilot uses a private build of the atlas runtime. It reads the existing `jxl-d05-mm-v1` catalog on O16W's E drive and matches 32 training stations across sunny daylight, morning fog, evening rain and overcast night. Use the O16W atlas environment with the game closed. The capture command resumes from verified pairs and has no full-atlas option.
 
 ```powershell

@@ -70,6 +70,11 @@ def build_runtime(runtime=RUNTIME, *, static_scene=False):
             new.rename(runtime)
     # Reject a mixed or stale source tree before building or deploying it.
     # The static extension touches the same context as the conditions patch.
+    # The first static pilot predates the wind option. Validate its existing
+    # patches before upgrading the private copy, leaving the signed-off tree intact.
+    wind_patch = REPO / "scripts/atlas-zero-wind.patch"
+    if static_scene and "public bool ZeroWind " in (runtime / "mod/DataGenerator.cs").read_text(encoding="utf-8"):
+        patches.append(wind_patch)
     with tempfile.TemporaryDirectory(dir=runtime.parent) as check:
         target = Path(check) / "mod"
         target.mkdir()
@@ -79,6 +84,8 @@ def build_runtime(runtime=RUNTIME, *, static_scene=False):
             subprocess.run(["git", "apply", "--reverse", "--ignore-space-change", str(patch)],
                            cwd=check, check=True)
     if static_scene:
+        if wind_patch not in patches:
+            subprocess.run(["git", "apply", "--ignore-space-change", str(wind_patch)], cwd=runtime, check=True)
         shutil.copy2(REPO / "scripts/StaticSceneGuard.cs", runtime / "mod")
     shutil.copy2(controls, runtime / "mod/CaptureConditions.cs")
     paths = tomllib.loads((runtime / "template.toml").read_text())["Paths"]
@@ -174,7 +181,10 @@ def prepare(pairs, runtime=RUNTIME, *, static_scene=False):
     old = tomllib.loads(template)["Paths"]["Data"]
     config = template.replace(old, session.as_posix()).replace("[Generation]", "[Generation]\nMapPanoramasGroundOnly = true")
     if static_scene:
-        config = config.replace("[Generation]", "[Generation]\nStaticScene = true")
+        settings = "StaticScene = true"
+        if "ZeroWind" not in tomllib.loads(template)["Generation"]:
+            settings += "\nZeroWind = true"
+        config = config.replace("[Generation]", "[Generation]\n" + settings)
         if not tomllib.loads(config)["Generation"]["GenerateStencil"]:
             raise ValueError("The static pilot needs stencil readback for validation")
     else:

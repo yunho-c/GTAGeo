@@ -94,6 +94,7 @@ namespace DataGeneration
     {
         public bool MapPanoramasGroundOnly { get; set; }
         public bool StaticScene { get; set; }
+        public bool ZeroWind { get; set; } = true;
         public bool GenerateRGB { get; set; }
         public bool GenerateDepth { get; set; }
         public bool GenerateStencil { get; set; }
