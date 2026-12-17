@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 import atlas_media
+from static_rgb import menu_repetition
 from run_atlas_pilot import digest, load, save
 from run_static_pilot import CONDITIONS, OUTPUT, SOURCE, WORK, directory, existing, manifest
 
@@ -150,7 +151,10 @@ def hud_repetition(rgb):
     centered = patches - patches.mean(axis=1, keepdims=True)
     unit = centered / np.maximum(np.linalg.norm(centered, axis=1, keepdims=True), 1e-6)
     score = float(np.median((unit @ unit.T)[pairs]))
-    return dict(strength=strength, correlation=score, suspect=strength > .25 and score > .02)
+    # The quit prompt repeats at the horizon, outside the minimap crop.
+    menu = menu_repetition(rgb)["suspect"] if rgb.shape == (2048, 4096, 3) else False
+    return dict(strength=strength, correlation=score, menu=menu,
+                suspect=menu or (strength > .25 and score > .02))
 
 
 def compare(pair):

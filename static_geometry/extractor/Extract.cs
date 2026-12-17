@@ -246,8 +246,44 @@ class Extract
         return new { name, bucket = shader.RenderBucket, samplers, parameters, height, alpha, vectors, maps };
     }
 
+    // Only the intact drawable belongs here. Physics children and damage variants
+    // can contain copies of the same triangles in a different coordinate frame.
+    static bool RestPose(DrawableBase model, DrawableModel part, out Matrix rest, out object pose)
+    {
+        rest = Matrix.Identity;
+        pose = null;
+        if (part.HasSkin == 0 && part.BoneIndex == 0) return true;
+        if (!(model is FragDrawable)) return false;
+        var bones = model.Skeleton?.Bones?.Items;
+        if (bones == null || bones.Length == 0) return false;
+        if (part.HasSkin != 0)
+        {
+            // Skin vertices are already in drawable bind space. At rest every
+            // inverse-bind * absolute bone matrix must reduce to identity.
+            foreach (var bone in bones)
+            {
+                var residual = (bone.BindTransformInv * bone.AbsTransform - Matrix.Identity).ToArray();
+                if (residual.Any(x => !float.IsFinite(x) || Math.Abs(x) > .001f)) return false;
+            }
+            if (part.Geometries.Any(g => g.BoneIds?.Any(i => i >= bones.Length) == true)) return false;
+            pose = new { kind = "skin_bind" };
+            return true;
+        }
+        // CodeWalker accumulates the parent chain in AbsTransform. A rigid
+        // part's vertices are relative to its bone, before entity scaling.
+        if (part.BoneIndex >= bones.Length) return false;
+        var b = bones[part.BoneIndex];
+        rest = b.AbsTransform;
+        if (b.Index != part.BoneIndex || rest.ToArray().Any(x => !float.IsFinite(x))
+                || !(rest.Determinant() > 1e-8f)) return false;
+        pose = new { kind = "rigid", bone = b.Name, index = b.Index, parent = b.ParentIndex,
+                     // Row-vector convention, translation in the last row.
+                     matrix = rest.ToArray() };
+        return true;
+    }
+
     // Keep original local-space vertex values, even for channels the depth pass ignores.
-    static object RecordSource(BinaryWriter raw, DrawableGeometry g, YmapEntityDef e, int firstVertex)
+    static object RecordSource(BinaryWriter raw, DrawableGeometry g, YmapEntityDef e, int firstVertex, object pose)
     {
         var v = g.VertexData;
         int bytes = checked(v.VertexCount * v.VertexStride);
@@ -262,7 +298,7 @@ class Extract
         raw.Write(v.VertexBytes, 0, bytes);
         var q = e.Orientation;
         return new { offset, stride = v.VertexStride, count = v.VertexCount, firstVertex, layout,
-                     position = Components(e.Position), scale = Components(e.Scale),
+                     position = Components(e.Position), scale = Components(e.Scale), pose, boneIds = g.BoneIds,
                      rotation = new[] { q.X, q.Y, q.Z, q.W }, shader = g.ShaderID };
     }
 
@@ -273,7 +309,7 @@ class Extract
 
     // Vertices are local to ground_center, in the same world axes, to preserve millimetres.
     static bool Geometry(BinaryWriter vertices, BinaryWriter indices, YmapEntityDef entity,
-                         double[] center, DrawableGeometry geometry)
+                         double[] center, DrawableGeometry geometry, Matrix rest)
     {
         var data = geometry.VertexData;
         var ix = geometry.IndexBuffer.Indices;
@@ -290,6 +326,8 @@ class Extract
         var delta = new Vector3((float)(entity.Position.X - center[0]), (float)(entity.Position.Y - center[1]),
                                 (float)(entity.Position.Z - center[2]));
         bool usable = hasUV && hasNormal;
+        bool rigid = !rest.IsIdentity;
+        var normalMatrix = rigid ? Matrix.Transpose(Matrix.Invert(rest)) : Matrix.Identity;
         for (int i = 0; i < data.VertexCount; i++)
         {
             var p = data.GetVector3(i, (int)VertexSemantics.Position);
@@ -299,6 +337,11 @@ class Extract
                 (Vector2)data.GetHalf2(i, uv) : data.GetVector2(i, uv);
             if (!float.IsFinite(t.X) || !float.IsFinite(t.Y)) { usable = false; t = Vector2.Zero; }
             if (n.LengthSquared() < 0.01f) usable = false;
+            if (rigid)
+            {
+                p = Vector3.TransformCoordinate(p, rest);
+                n = Vector3.TransformNormal(n, normalMatrix);
+            }
             WriteVector(vertices, Vector3.Transform(p * entity.Scale, entity.Orientation) + delta);
             WriteVector(vertices, Vector3.Normalize(Vector3.Transform(n / entity.Scale, entity.Orientation)));
             vertices.Write(t.X); vertices.Write(t.Y);
@@ -382,12 +425,17 @@ class Extract
                                            Triangles(lods.Low), Triangles(lods.VLow) };
                 foreach (var part in lods.High)
                 {
-                    if (part.HasSkin != 0 || part.BoneIndex != 0) { Count("skipped_rigged_part"); continue; }
+                    if (!RestPose(model, part, out var rest, out var pose))
+                    {
+                        Count(model is FragDrawable ? "unsupported_fragment_pose" : "skipped_rigged_part");
+                        continue;
+                    }
+                    if (pose != null) Count(part.HasSkin != 0 ? "fragment_skin_bind" : "fragment_rigid");
                     foreach (var g in part.Geometries)
                     {
                         if (g.Shader == null || g.VertexData == null) { Count("missing_geometry_data"); continue; }
-                        var stream = rich ? RecordSource(raw, g, e, checked((int)(vertices.BaseStream.Position / 32))) : null;
-                        var usable = Geometry(vertices, indices, e, xyz, g);
+                        var stream = rich ? RecordSource(raw, g, e, checked((int)(vertices.BaseStream.Position / 32)), pose) : null;
+                        var usable = Geometry(vertices, indices, e, xyz, g, rest);
                         groups.Add(new { map = file.NameLower, entity = e.Index, interior = e.MloParent?.Index,
                             asset = source.NameLower,
                             hash = type.Hash.Hash, level = level.ToString(), lodTriangles, usable, stream,
@@ -398,7 +446,8 @@ class Extract
             }
         }
         if (groups.Count == 0) throw new InvalidDataException("No static High geometry in the selected region.");
-        var scene = new { capture, center = xyz, radius, counts, groups };
+        var scene = new { capture, center = xyz, radius,
+                          fragmentPose = fragments.Count > 0 ? "intact-bind-v1" : null, counts, groups };
         File.WriteAllText(Path.Combine(folder, "scene.json"), JsonSerializer.Serialize(scene));
         Console.WriteLine($"{folder}  {groups.Count} groups  {indices.BaseStream.Position / 12} triangles");
     }

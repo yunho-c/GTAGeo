@@ -109,7 +109,15 @@ def perspective(camera):
     return tuple(map(int, size[::-1])), (axes[:, [0, 2, 1]] * [1, -1, 1]) @ np.linalg.inv(k)
 
 
-def project(surface, camera, stride):
+def fence_pixel(camera):
+    """Angular footprint of a source cubemap pixel, independent of panorama subsampling."""
+    focal = np.array([[v["camera"]["K"][i][i] for i in (0, 1)] for v in camera["views"][:6]])
+    if focal.shape != (6, 2) or not np.allclose(focal, focal[0, 0]) or not focal[0, 0] > 0:
+        raise ValueError("Expected six equal, square depth cameras")
+    return float(1. / focal[0, 0])
+
+
+def project(surface, camera, stride, *, filter_fences=False):
     """Trace all pixels, including those without a captured return, in bounded row strips."""
     if stride < 1:
         raise ValueError("Stride must be positive")
@@ -128,6 +136,7 @@ def project(surface, camera, stride):
     if atlas:
         result["capture_scale"] = np.ones(shape, np.float32)
     limit = 0
+    options = dict(fence_footprint=fence_pixel(camera)) if filter_fences and atlas else {}
     rows = max(1, 262144 // shape[1])
     for y in range(0, shape[0], rows):
         start, stop = y*stride, min(h, (y+rows)*stride)
@@ -146,7 +155,7 @@ def project(surface, camera, stride):
             raise ValueError("Nonfinite camera rays")
         result["valid_ray"][y:y+rows] = valid
         if valid.any():
-            d, group, overflow = surface.reference_hits(origins[valid], rays[valid])
+            d, group, overflow = surface.reference_hits(origins[valid], rays[valid], **options)
             limit += overflow
             result["range_m"][y:y+rows][valid] = d
             result["group_id"][y:y+rows][valid] = group

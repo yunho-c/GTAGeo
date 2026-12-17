@@ -13,7 +13,11 @@ from .streams import normalize
 def tangents(attrs, stream, normals):
     """Transform tangents as directions, keeping UVs in top-left convention."""
     t = attrs["Tangent"].astype(float)
-    rotated = Rotation.from_quat(stream["rotation"]).apply(t[:, :3] * stream["scale"])
+    direction = t[:, :3]
+    pose = stream.get("pose")
+    if pose and pose["kind"] == "rigid":
+        direction = direction @ np.asarray(pose["matrix"]).reshape(4, 4)[:3, :3]
+    rotated = Rotation.from_quat(stream["rotation"]).apply(direction * stream["scale"])
     rotated -= (rotated * normals).sum(axis=1, keepdims=True) * normals
     # Source W is relative to the opposite V convention.
     return np.column_stack((normalize(rotated), np.where(t[:, 3] < 0, 1., -1.)))

@@ -42,7 +42,8 @@ class Surface:
         u, v = hit["u"], hit["v"]
         return np.where(face >= 0, hit["tfar"], np.inf), face, np.column_stack((1-u-v, u, v))
 
-    def trace(self, origins, rays, policy="cutout", threshold=ALPHA_CUTOFF, footprint=0., layers=32, foliage=None):
+    def trace(self, origins, rays, policy="cutout", threshold=ALPHA_CUTOFF, footprint=0., layers=32, foliage=None,
+              *, fence_footprint=0.):
         limit = {"solid": 0, "cutout": 1, "all": 2}[policy]
         count = len(rays)
         depth = np.full(count, np.inf, np.float32)
@@ -67,11 +68,17 @@ class Surface:
                     idx = np.flatnonzero(group == i)
                     corners = self.v[self.faces[face[idx]]]
                     uv = (corners[:, :, 6:8] * weights[idx, :, None]).sum(axis=1)
-                    m = self.groups[i]["material"]["alpha"]
+                    material = self.groups[i]["material"]
+                    m = material["alpha"]
                     path = self.folder / m["path"]
                     tex = pyramid(path, m["height"], m["width"])
-                    if footprint > 0:
-                        lod = mip_level(corners, rays[current[idx]], distance[idx], m, footprint)
+                    pixel = footprint
+                    if (fence_footprint > 0 and material["name"].startswith("cutout_fence")
+                            and material["samplers"].get("DiffuseSampler", "").lower()
+                            == "prop_fnc_wiremeshprop_fnc_wiremesh_a"):
+                        pixel = fence_footprint
+                    if pixel > 0:
+                        lod = mip_level(corners, rays[current[idx]], distance[idx], m, pixel)
                         alpha = sample_pyramid(tex, uv, lod)
                     else:
                         alpha = height_at(tex[0], uv)
@@ -85,9 +92,9 @@ class Surface:
             start[active] = distance[skip] + .0001
         return depth, hits, len(active)
 
-    def reference_hits(self, origins, rays):
+    def reference_hits(self, origins, rays, *, fence_footprint=0.):
         """Return radial metres and scene group IDs. Zero and -1 denote a miss."""
-        depth, hit, limit = self.trace(origins, rays, "all", foliage=TREE_CUTOFF)
+        depth, hit, limit = self.trace(origins, rays, "all", foliage=TREE_CUTOFF, fence_footprint=fence_footprint)
         valid = (hit >= 0) & (depth > 0) & (depth <= self.radius)
         groups = np.full(len(hit), -1, np.int32)
         groups[valid] = self.ids[hit[valid]]

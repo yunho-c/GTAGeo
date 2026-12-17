@@ -96,10 +96,12 @@ Use `ref.for_capture(condition_directory)` to skip loading the images. `view.fol
 - `range_m` is float32 radial distance. A miss or return beyond the radius has range 0 and `group_id` −1. `valid_ray` marks unambiguous camera samples, including rays without a return. The optional static maps cover the entire sampled image independently of measured depth.
 - Atlas rays use the six recorded depth cameras, the original integer cubemap stitch and the calibrated sample-zero offset for the tested 4× MSAA layout. Single-sample captures use the pixel centre. If all sample counts are missing, the output has centre rays, `uncalibrated=true` and no agreement score. Mixed or unsupported counts fail explicitly. `capture_scale` converts saved radial distances to the sampled rays. Agreement uses original positive ranges inside the radius, excludes ambiguous seams and counts missing predictions as failures. Review flags from the source are exposed as `needs_review` in the CSV.
 - Ordinary GTAGeo images use their recorded `position`, `K` and `rotation`, Z-X-Y yaw, pitch and roll, and pixel centres. They have no atlas scale or measured-range score. The saved `Rt` can disagree with mixed-angle views. The orientation convention was checked against all 18 saved panorama camera poses.
-- Reference tracing uses visible static High, unskinned fragment roots, mapped base interiors, two-sided tree cards, 0.25 tree alpha and 0.5 for other supported masks. Traces stop after 32 layers. Exhausted rays count as misses. Surface height stays unchanged.
+- A newly compiled reader includes the intact High fragment drawable with rigid child transforms and checked bind-pose skins. The December 17 archive used unskinned fragment roots. Reference tracing uses mapped base interiors, two-sided tree cards, 0.25 tree alpha and 0.5 for other supported masks. Traces stop after 32 layers. Exhausted rays count as misses. Surface height stays unchanged.
 - Generic PLY readers treat the masked panels as solid. `wire.ply` and `wire.glb` are separate close-up alternatives with traced, planar openings. They infer no strand thickness. Use the masked GLB for wider views. Normal maps affect shading only.
 
 The reader covers base Legacy archives. Dynamic objects, runtime interior choices, some vegetation, update and DLC changes, shadows, blended surfaces and decals can differ from captures. Whole triangles can extend beyond the search radius. The radius cutoff still applies to ray results. See [the underlying measurements](../experiments/mesh_detail/QUALITY.md).
+
+For training, follow the [RGB checks, fragment rebuild and separate supervision exports](TRAINING.md). The raw High PLY includes masked carrier triangles. Voxelizing it directly can fill openings.
 
 ## Checks
 
