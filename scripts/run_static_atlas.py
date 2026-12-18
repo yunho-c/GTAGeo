@@ -97,6 +97,28 @@ def next_batch(plan, archived, failures, retry, limit=BATCH):
     return [dict(p, attempt=2 if p["key"] in retry else 1) for p in group[:limit]]
 
 
+def capture_runtime():
+    """Resolve the tested timing variant at a batch boundary, keeping original pins intact."""
+    approval = ROOT / "timing-approved.json"
+    if not approval.exists():
+        return RUNTIME, None
+    profile = load(approval)
+    if (profile.get("name") != "static-timing-v1" or profile.get("approved") is not True
+            or profile.get("started_sha256") != digest(ROOT / "started.json")):
+        raise ValueError("Timing approval does not match this atlas")
+    candidate = ROOT / "runtime-timing"
+    files = {"mod/bin/x64/Release/DataGeneration.dll", "template.toml", "mod/DataGenerator.cs",
+             "mod/CaptureConditions.cs", "mod/StaticSceneGuard.cs", "generate_data.py",
+             "atlas_rgb.py", "scripts/atlas_media.py"}
+    if (set(profile["sha256"]) != files
+            or any(digest(candidate / k) != profile["sha256"][k] for k in files)):
+        raise ValueError("Timing runtime differs from the tested build")
+    for name in ("generate_data.py", "atlas_rgb.py", "scripts/atlas_media.py", "mod/StaticSceneGuard.cs"):
+        if digest(candidate / name) != digest(RUNTIME / name):
+            raise ValueError(f"Unexpected pipeline change in {name}")
+    return candidate, profile
+
+
 def setup():
     source = destination().parent / "jxl-d05-mm-v1"
     catalog = source / "catalog/stations.json"
@@ -212,6 +234,9 @@ class Collection:
                            wind=rec["wind"], offset_m=rec["archived_center_offset_m"], hud=hud,
                            flagged_samples=rec["static_scene"]["flagged_pixels"],
                            needs_review=rec["needs_review"] or hud["suspect"])
+            profile = ROOT / rec["session"] / "timing-profile.json"
+            if profile.is_file():
+                receipt["timing_profile"] = load(profile)["name"]
             path = RECEIPTS/key/"receipt.json"
             path.parent.mkdir(parents=True,exist_ok=True)
             if self.rgb_index.matches_other_station(receipt):
@@ -245,7 +270,12 @@ class Collection:
 
     def capture(self):
         atlas = self.atlas
-        session = prepare(self.batch,RUNTIME,static_scene=True)
+        runtime, profile = capture_runtime()
+        atlas.RUNTIME = runtime
+        session = prepare(self.batch,runtime,static_scene=True)
+        if profile is not None:
+            save(session / "timing-profile.json", profile)
+            event(f"Using {profile['name']} for {session.name}")
         cfg = tomllib.loads((session/"config.local.toml").read_text())
         if not (all(cfg["Generation"][k] for k in ("StaticScene","ZeroWind","MapPanoramasGroundOnly",
                                                   "GenerateStencil","GenerateDepth","GenerateRGB"))
@@ -257,7 +287,7 @@ class Collection:
         try:
             worker = start(session,atlas)
             try:
-                monitor(session, READY, RUNTIME, worker, self.archive, self.watch)
+                monitor(session, READY, runtime, worker, self.archive, self.watch)
             finally:
                 game = atlas.owned_game(session)
                 if game:

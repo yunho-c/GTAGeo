@@ -1,0 +1,128 @@
+--- a/mod/CaptureConditions.cs
++++ b/mod/CaptureConditions.cs
+@@ -54,13 +54,19 @@
+             return conditions;
+         }
+
+-        public void Apply(string prefix, GameState state)
++        private Tuple<TimeSpan, string> lastCondition;
++
++        public void Apply(string prefix, GameState state, bool overlapUnchanged = false)
+         {
+             var condition = rows[prefix];
+             state.SetWeather(condition.Item2);
+             state.SetTime(condition.Item1.Hours, condition.Item1.Minutes, 0);
+             Function.Call(Hash.PAUSE_CLOCK, true);
+-            Script.Wait(GlobalConfig.Config.Generation.WaitAfterChange);
++            // Always reassert the exact paused clock and persistent weather. Only
++            // identical requests can share the following post-teleport settle.
++            if (!overlapUnchanged || !condition.Equals(lastCondition))
++                Script.Wait(GlobalConfig.Config.Generation.WaitAfterChange);
++            lastCondition = condition;
+         }
+
+         public void Release()
+--- a/mod/DataGenerator.cs
++++ b/mod/DataGenerator.cs
+@@ -107,6 +107,7 @@
+         public int WaitAfterChange { get; set; }
+         public int? PanoramaTurnSettleMs { get; set; }
+         public bool OverlapPanoramaReplay { get; set; }
++        public bool OverlapStaticGroundStitch { get; set; }
+         public bool OverlapFixedEnvironmentSettle { get; set; }
+         public bool DirectPanoramaRgb { get; set; }
+         public string DirectDepthMode { get; set; } = "off";
+@@ -1524,6 +1525,15 @@
+             if (useMapTargets) i = renderTargets.GetNextLocation(groundView);
+             else if (location == LocationOption.Random && groundView != GroundViewOption.None) i = GlobalConfig.Config.Random.NumberOfRandomLocations - 1;
+
++            // Keep at most one previous ground panorama in flight. All 18
++            // views and per-heading camera metadata are already immutable.
++            var generation = GlobalConfig.Config.Generation;
++            bool staticGround = conditions != null && mapPanorama && generation.StaticScene
++                && generation.MapPanoramasGroundOnly && aerialView == AerialViewOption.None;
++            bool deferStitch = staticGround && generation.OverlapPanoramaReplay
++                && generation.OverlapStaticGroundStitch && generation.Checkpoint == 1;
++            ReplayWindow previous = null;
++            int previousIndex = -1;
+             int firstStation = i;
+             bool fixedPanoramas = useMapTargets && groundView == GroundViewOption.Panorama
+                 && aerialView == AerialViewOption.Corresponding && GlobalConfig.Config.Generation.OverlapFixedEnvironmentSettle
+@@ -1541,7 +1551,6 @@
+                 {
+                     if (useMapTargets) File.WriteAllText(Path.Combine(GlobalConfig.Config.Paths.Data, "active-row.txt"), i.ToString());
+                     bool overlapEnvironment = fixedPanoramas && i != firstStation;
+-                    int next = useMapTargets ? renderTargets.GetNextLocation(groundView, excludeIndex: i) : i - 1;
+                     var pending = groundView == GroundViewOption.Panorama && GlobalConfig.Config.Generation.OverlapPanoramaReplay
+                         ? new ReplayWindow() : null;
+                     // Set the file name
+@@ -1552,7 +1561,8 @@
+                     {
+                         // Set the time and weather
+                         if (mapPanorama && GlobalConfig.Config.Generation.StaticScene) StaticSceneGuard.BeginStation();
+-                        if (conditions != null) conditions.Apply(fileName, gameState);
++                        if (conditions != null) conditions.Apply(fileName, gameState,
++                            staticGround && generation.OverlapFixedEnvironmentSettle);
+                         else PrepareCaptureEnvironment(gameState, overhead: false, overlapTeleport: overlapEnvironment);
+
+                         // Change the position of the player
+@@ -1564,6 +1574,23 @@
+                         }
+                         else if (location == LocationOption.Random) randomRotation = GameData.TeleportPlayerRandom(gameState);
+
++                        if (previous != null)
++                        {
++                            // Never publish before successful replay and stitching. Drain
++                            // before writing any next-station view or choosing the next row.
++                            try
++                            {
++                                previous.Drain();
++                                renderTargets.Locations[previousIndex].Rendered = true;
++                                renderTargets.SaveCheckpoint(metadataLogger, true);
++                                previous = null;
++                            }
++                            catch
++                            {
++                                File.WriteAllText(Path.Combine(GlobalConfig.Config.Paths.Data, "active-row.txt"), previousIndex.ToString());
++                                throw;
++                            }
++                        }
+                         StaticSceneGuard.AfterTeleport();
+                         // Enable scene freeze
+                         gameState.EnableFreeze();
+@@ -1589,6 +1616,7 @@
+                         }
+                     }
+
++                    int next = useMapTargets ? renderTargets.GetNextLocation(groundView, excludeIndex: i) : i - 1;
+                     if (aerialView == AerialViewOption.Corresponding)
+                     {
+                         // Set the time and weather
+@@ -1634,7 +1662,14 @@
+                         }
+                     }
+
+-                    // Mark the location as rendered, save the locations to the file, and sort the metadata
++                    if (deferStitch && next >= 0)
++                    {
++                        previous = pending;
++                        previousIndex = i;
++                        i = next;
++                        continue;
++                    }
++                    // Last station and non-overlapped modes drain synchronously.
+                     pending?.Drain();
+                     if (useMapTargets)
+                     {
+--- a/template.toml
++++ b/template.toml
+@@ -78,7 +78,8 @@
+ # Wait time after weather/time changes (milliseconds)
+ # - DO NOT CHANGE -
+ WaitAfterChange = 2000
+-PanoramaTurnSettleMs = 250
++PanoramaTurnSettleMs = 150
++OverlapStaticGroundStitch = true
+ OverlapPanoramaReplay = true
+ # Let the following teleport settle the fixed clock and weather for atlas panoramas.
+ OverlapFixedEnvironmentSettle = true

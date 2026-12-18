@@ -13,6 +13,38 @@ with patch.dict(os.environ, LOCALAPPDATA=tempfile.gettempdir()):
 
 
 class StaticAtlasTests(unittest.TestCase):
+    def test_timing_selection_requires_tested_build_and_original_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            original, candidate = root / "runtime", root / "runtime-timing"
+            with patch.object(atlas, "ROOT", root), patch.object(atlas, "RUNTIME", original):
+                self.assertEqual(atlas.capture_runtime(), (original, None))
+                atlas.save(root / "started.json", {"started": 1})
+                files = ("mod/bin/x64/Release/DataGeneration.dll", "template.toml",
+                         "mod/DataGenerator.cs", "mod/CaptureConditions.cs", "mod/StaticSceneGuard.cs",
+                         "generate_data.py", "atlas_rgb.py", "scripts/atlas_media.py")
+                for runtime in (original, candidate):
+                    for name in files:
+                        path = runtime / name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(name)
+                profile = dict(name="static-timing-v1", approved=False,
+                               started_sha256=atlas.digest(root / "started.json"),
+                               sha256={k: atlas.digest(candidate / k) for k in files})
+                approval = root / "timing-approved.json"
+                atlas.save(approval, profile)
+                with self.assertRaisesRegex(ValueError, "approval"):
+                    atlas.capture_runtime()
+                profile["approved"] = True
+                atlas.save(approval, profile)
+                self.assertEqual(atlas.capture_runtime(), (candidate, profile))
+                (candidate / "template.toml").write_text("different")
+                with self.assertRaisesRegex(ValueError, "tested build"):
+                    atlas.capture_runtime()
+                atlas.save(root / "started.json", {"started": 2})
+                with self.assertRaisesRegex(ValueError, "approval"):
+                    atlas.capture_runtime()
+
     def test_temporary_status_lock(self):
         value = {"archived": 123}
         with patch.object(atlas, "save", side_effect=[PermissionError(), None]) as save, \
