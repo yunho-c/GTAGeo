@@ -8,8 +8,8 @@ import re
 
 import numpy as np
 
-from .inputs import atlas_key, center, digest, view_key
-from .mesh import read_geometry
+from .inputs import DEFAULT_HOUR, atlas_key, capture_hour, center, checked_hour, digest, view_key
+from .mesh import read_surface
 from .streams import Survey
 
 SCHEMA = "gtageo-static-geometry-v1"
@@ -31,6 +31,22 @@ def identifier(key):
     return key
 
 
+def load_time_flags(path):
+    """Read the extractor's optional hash-to-schedule catalog for older scenes."""
+    raw = Path(path).read_bytes()
+    catalog = json.loads(raw)
+    flags = catalog.get("flags") if isinstance(catalog, dict) else None
+    if not isinstance(flags, dict) or not flags or catalog.get("format") != "gtageo-time-flags-v1":
+        raise ValueError("Invalid time flags catalog")
+    result = {}
+    for key, value in flags.items():
+        if (not re.fullmatch(r"0|[1-9][0-9]{0,9}", key) or int(key) > 0xFFFFFFFF
+                or type(value) is not int or not 0 <= value <= 0xFFFFFFFF):
+            raise ValueError(f"Invalid time flags entry for {key}")
+        result[int(key)] = value
+    return result, hashlib.sha256(raw).hexdigest()
+
+
 def read_index(root):
     data = json.loads((root / "index.json").read_text(encoding="utf-8"))
     if data.get("schema") != SCHEMA:
@@ -41,10 +57,15 @@ def read_index(root):
     for key, entry in data["views"].items():
         if digest(entry["key"])[:32] != key or entry["scene"] not in data["scenes"]:
             raise ValueError(f"Invalid view association {key}")
+        if "hour" in entry or "preview_hour" in data["profile"]:
+            checked_hour(entry.get("hour"))
         if data["profile"]["ranges"]:
             projection = data["projections"][identifier(entry["projection"])]
             if projection["scene"] != entry["scene"]:
                 raise ValueError(f"Projection references the wrong scene for {key}")
+            if ("hour" in projection or "hour" in entry) and (
+                    checked_hour(projection.get("hour")) != entry.get("hour")):
+                raise ValueError(f"Projection references the wrong hour for {key}")
     return data
 
 
@@ -85,13 +106,30 @@ def load_projection(root, key, entry):
 class Scene(Survey):
     """Local GTA axes in metres. Triangle group IDs index groups and original attributes."""
 
+    def __init__(self, folder, *, mapped=True, hour=DEFAULT_HOUR, time_flags=None):
+        self._hour = checked_hour(hour)
+        super().__init__(folder, mapped=mapped)
+        self.time_flags_source = "embedded"
+        for group in self.groups:
+            if "timeFlags" in group:
+                continue
+            if time_flags is None:
+                self.time_flags_source = "legacy-fallback"
+                break
+            self.time_flags_source = "catalog"
+            group["timeFlags"] = time_flags.get(group["hash"])
+
+    @property
+    def hour(self):
+        return self._hour
+
     @property
     def center(self):
         return np.asarray(self.scene["center"], np.float64)
 
     def mesh(self):
         """Return compact XYZ vertices, oriented triangular faces and one group ID per face."""
-        v, f, groups = read_geometry(self.folder, self.scene, visible=True)
+        v, f, groups = read_surface(self)
         used, local = np.unique(f.ravel(), return_inverse=True)
         return v[used, :3], local.reshape(-1, 3), groups
 
@@ -115,19 +153,25 @@ class Scene(Survey):
 
 
 class View:
-    def __init__(self, reference, entry):
+    def __init__(self, reference, entry, *, hour=None):
         self.reference = reference
         self.entry = entry
+        self.hour = entry.get("hour", DEFAULT_HOUR) if hour is None else hour
+        if "hour" in entry and self.hour != entry["hour"]:
+            raise ValueError("Capture hour differs from indexed view")
         self.folder = reference.root / "scenes" / identifier(entry["scene"])
 
     @cached_property
     def scene(self):
-        return Scene(self.folder)
+        return Scene(self.folder, hour=self.hour, time_flags=self.reference.time_flags)
 
     def ranges(self):
         """Return range_m, group_id, valid_ray and, for atlas pairs, capture_scale."""
         if "projection" not in self.entry:
             raise ValueError("This collection was built without --ranges")
+        scene = self.reference.index["scenes"][self.entry["scene"]]
+        if self.reference.time_flags is not None and scene.get("time_flags_source") != "embedded":
+            raise ValueError("Rebuild saved ranges to apply the time flags catalog")
         key = self.entry["projection"]
         return load_projection(self.reference.root, key, self.reference.index["projections"][key])
 
@@ -135,9 +179,12 @@ class View:
 class Reference:
     """Load an index without a game install, Blender or the extractor."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, time_flags=None):
         self.root = Path(root)
         self.index = read_index(self.root)
+        self.time_flags = self.time_flags_sha256 = None
+        if time_flags is not None:
+            self.time_flags, self.time_flags_sha256 = load_time_flags(time_flags)
 
     def for_capture(self, capture):
         """Join a capture.json dictionary, file or condition directory by station ID and condition."""
@@ -150,7 +197,7 @@ class Reference:
         view = self.index["views"][digest(key)[:32]]
         if view["source"] != digest(capture):
             raise ValueError(f"Capture changed for {key}")
-        return View(self, view)
+        return View(self, view, hour=capture_hour(capture.get("requested_clock")))
 
     def for_view(self, run, file):
         """Join a metadata.csv run directory and its file column (without the RGB suffix)."""

@@ -7,7 +7,7 @@ from embreex.mesh_construction import TriangleMesh
 from embreex.rtcore_scene import EmbreeScene
 
 from .grass import GrassMask
-from .mesh import GRASS_LAYERS, double_sided, height_at, masked, read_geometry
+from .mesh import GRASS_LAYERS, double_sided, height_at, masked, read_surface
 
 ALPHA_CUTOFF = .5
 TREE_CUTOFF = .25
@@ -19,7 +19,7 @@ class Surface:
     """Camera-centred front-facing triangles. Trace through holes without subdivision."""
     def __init__(self, survey, fragments=True, interiors=True, *, visible=False, two_sided=False):
         self.folder, self.groups, self.radius = survey.folder, survey.groups, survey.scene["radius"]
-        self.v, faces, ids = read_geometry(survey.folder, survey.scene, visible=visible)
+        self.v, faces, ids = read_surface(survey, visible=visible)
         c = self.v[faces, :3]
         normals = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
         keep = (normals * c[:, 0]).sum(axis=1) < 0

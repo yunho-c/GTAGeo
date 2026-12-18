@@ -2,11 +2,22 @@
 
 Use the intact High mesh for structural surfaces. Use the alpha-aware tracer for camera visibility. For occupancy, rasterize the solid and ignore meshes separately. The captured range remains the independent metric measurement. Keep normals, material maps and height textures for appearance and inspection. No height displacement enters these targets.
 
-## Reflection and emissive surfaces
+## Hourly visibility and reflections
 
-The [surface reader](mesh.py) excludes six specific drawables that obstruct measured surfaces in daylight, including the window overlay `hw1_08_emissive_e.ydr`. The rule matches exact asset names and preserves other emissive geometry. It applies to live raycasts, occupancy, and newly exported meshes. Raw triangle streams retain the original group IDs and all drawables.
+The [surface reader](mesh.py) always excludes the reflection proxies `dt1_02_rfl_proxy.ydr` and `sm_20_tun1_reflect.ydr`. The latter otherwise blocks rays into the tunnel. Other drawables, including the previously excluded emissive overlays, follow their archetype schedules. For example, `hw1_08_emissive_e.ydr` is active from 20:00 up to 06:00. The car wash shutters are active from 02:00 up to 08:00.
 
-For visibility rules alone, regenerate training targets in a new directory directly from the saved streams. Previously written PLY, GLB, cached range maps and targets still reflect their original settings. New build profiles and `targets.json` record `surface_policy` and `excluded_proxy_assets`. Include both fields along with the source receipt and export settings in downstream cache keys.
+New extractions retain the High geometry, group IDs and source attributes at every hour. A group's `timeFlags` is null for ordinary archetypes. For timed archetypes, bit 0 represents midnight and bit 23 represents 23:00. Higher bits have no effect on visibility. Mesh selection, ray casts, solid and ignore surfaces all use the capture hour. The shared PLY and GLB previews use 11:00. No camera-dependent LOD switch enters supervision.
+
+For an **older intact High reference**, generate a catalog once from the same Legacy installation with the newly compiled reader. Use a new destination filename. The following example assumes the paths from the setup and rebuild steps below, with `$game` set to the Legacy installation directory and `$existing` set to the earlier reference.
+
+~~~powershell
+dotnet "$reader\MeshDetail.dll" "$game" --time-flags "$out\time-flags.json"
+& $python -m static_geometry.training $existing $static "$out\updated-targets" station-02208 --cell-m .1875 --time-flags "$out\time-flags.json"
+~~~
+
+In Python, use `Reference(root, time_flags=path)`. The catalog fills missing schedules by archetype hash in memory. Embedded metadata takes priority. Without either source, the reader knows only the five previously excluded emissive drawables and the car wash shutters by name. This fallback is incomplete. Use a catalog or fresh extraction for training.
+
+Previously saved PLY, GLB, range maps and targets keep their original settings. Rebuild cached projections to use the new rules. Regenerate targets in a separate directory. Include the source receipt, export settings, `hour`, `time_flags_source`, `time_flags_sha256`, `surface_policy` and `excluded_proxy_assets` from `targets.json` in downstream cache keys.
 
 ## Shared props and cloth
 
@@ -55,6 +66,17 @@ An off-edge sample lies more than three full-resolution pixels from a measured j
 Across all 60 scenes, off-edge agreement at 5 cm rose from 99.541% to 99.698%. Grass recovered 25,475 matches and lost 275. Windows recovered 628 and banners recovered 530, both with zero off-edge losses. At 9.375 cm the grass rule lost 339 matches, concentrated at stations 288, 450 and 501. Including edges, 5 cm agreement rose from 97.497% to 97.723% over 18,423,749 rays. The added sample tested the grass correction. Only the original sample exercised the window and banner exceptions.
 
 The 60 surveys recorded 58,505 procedural placements across 27 cameras, including repeated observations. Among off-edge baseline rays with a late or absent hit and no raw triangle within 9.375 cm in 3D, 1,674 of 4,846 measured endpoints fell inside the uncertainty regions. The comparison group had 24,538 of 3,068,397 matched grass or terrain endpoints inside. This association supports the mask. It does not establish the shape of individual plants. Other residual patches include a utility pole at 808, an industrial yard at 1902 and a doorway at 2053. These are training diagnostics, with no estimate of map-wide or test performance.
+
+### Hourly visibility and tunnel check
+
+The same 60 daylight training scenes were scored against `a760821` with unchanged High streams, fence filtering and ray eligibility. These stations helped identify the errors, so the results are diagnostic. The 5 cm off-edge comparison recovered 15,903 matches and lost three. The tunnel at station 3574 accounted for 13,470 recoveries and one loss.
+
+| Sample | Rays | Failures at 5 cm before → after | Failures at 9.375 cm before → after |
+|---|---:|---:|---:|
+| Off-edge | 16,773,209 | 50,690 → 34,790 | 32,287 → 26,970 |
+| All eligible | 18,423,749 | 419,507 → 401,725 | 388,896 → 382,430 |
+
+A separate build paired stations 1773, 2550, 2803, 3118 and 3574 with the 11:00 zero-wind captures and archived 06:30, 18:30 and 22:00 conditions. Only the 11:00 captures were zero-wind recaptures. The High vertex, face and source buffers matched the earlier extraction byte for byte. At station 3118 the shutters received 1,120 sampled hits at 06:30 and zero at the other hours. At station 2550 the 22:00 projection recovered 841 matches at 5 cm with zero losses. At stations 3118 and 3574 the schedule catalog and new extraction produced identical daylight visibility arrays, occupancy grids and solid and ignore meshes.
 
 ## Screen RGB first
 

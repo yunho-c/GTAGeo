@@ -6,6 +6,24 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
+
+
+DEFAULT_HOUR = 11  # The daylight capture and the shared PLY/GLB preview.
+
+
+def checked_hour(hour):
+    if type(hour) is not int or not 0 <= hour < 24:
+        raise ValueError(f"Expected a GTA hour in 0..23, got {hour!r}")
+    return hour
+
+
+def capture_hour(clock):
+    if clock is None:
+        return DEFAULT_HOUR
+    if not isinstance(clock, str) or not re.fullmatch(r"[0-9]{2}:[0-5][0-9](?::[0-5][0-9])?", clock):
+        raise ValueError(f"Expected a GTA clock in HH:MM or HH:MM:SS, got {clock!r}")
+    return checked_hour(int(clock[:2]))
 
 
 def digest(value):
@@ -41,6 +59,7 @@ class Source:
     camera: dict
     fingerprint: str
     review: bool = False
+    hour: int = DEFAULT_HOUR
 
     @property
     def is_atlas(self):
@@ -60,8 +79,8 @@ class Source:
 
     @property
     def projection_id(self):
-        # Do not hash weather, time, RGB or depth into reusable camera projections.
-        return digest([self.xyz, self.camera])[:32]
+        # Time archetypes change on the hour. Weather, RGB and depth do not affect this key.
+        return digest([self.xyz, self.camera, self.hour])[:32]
 
 
 def atlas_source(path):
@@ -74,7 +93,8 @@ def atlas_source(path):
         for v in record.get("views", [])[:6]],
         samples=[d.get("samples") for d in record.get("depth_projections", [])])
     return Source(path, key, xyz, camera, digest(record),
-                  bool(record.get("pose_review") or record.get("needs_review")))
+                  bool(record.get("pose_review") or record.get("needs_review")),
+                  capture_hour(record.get("requested_clock")))
 
 
 def metadata_sources(path, folders):
@@ -90,7 +110,8 @@ def metadata_sources(path, folders):
     for name, row in sorted(rows.items()):
         xyz = center(json.loads(row["position"]))
         camera = {k: json.loads(row[k]) for k in ("K", "rotation") if row.get(k)}
-        yield Source(path, view_key(path.parent.name, name), xyz, camera, digest(row))
+        yield Source(path, view_key(path.parent.name, name), xyz, camera, digest(row),
+                     hour=capture_hour(row.get("time") or None))
 
 
 def records(path):

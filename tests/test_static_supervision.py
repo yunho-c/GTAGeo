@@ -200,7 +200,8 @@ class GeometryTargetTest(unittest.TestCase):
         assets = ["DT1_02_RFL_PROXY.YDR", "dt1_14_dt1_emissive_dt1_14a.ydr",
                   "dt1_14_dt1_emissive_dt1_14b.ydr", "dt1_14_dt1_emissive_dt1_14c.ydr",
                   "id1_26_emissive.ydr", "hw1_08_emissive_e.ydr",
-                  "id1_26_emissive_sign.ydr", "other_rfl_proxy.ydr", "hw1_08_emissive_w.ydr"]
+                  "id1_26_emissive_sign.ydr", "other_rfl_proxy.ydr", "hw1_08_emissive_w.ydr",
+                  "SM_20_TUN1_REFLECT.YDR", "sm_20_tun1_reflect_sign.ydr", "sc1_11_carwash_nightshutters.ydr"]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             groups = []
@@ -215,13 +216,25 @@ class GeometryTargetTest(unittest.TestCase):
             np.arange(3 * len(groups), dtype="<i4").tofile(root / "faces.i32")
             survey = SimpleNamespace(folder=root, groups=groups, scene=dict(radius=45, groups=groups))
             solid, ignore = surfaces(survey, .1875)
-            np.testing.assert_array_equal(solid.groups, [6, 7, 8])
+            np.testing.assert_array_equal(solid.groups, [6, 7, 8, 10])
             self.assertEqual(len(ignore.faces), 0)
             for visible in (True, False):
                 surface = Surface(survey, visible=visible)
                 depth, ids, _ = surface.reference_hits(np.zeros((1, 3)), np.array([[0., 1., 0.]]))
                 self.assertAlmostEqual(depth[0], 7., places=5)
                 self.assertEqual(ids[0], 6)
+            for hour, extra in ((0, [1, 2, 3, 4, 5]), (6, [11]), (7, [11]), (8, []),
+                                (20, [4, 5]), (21, [1, 2, 3, 4, 5]), (23, [1, 2, 3, 4, 5])):
+                survey.hour = hour
+                expected = sorted([6, 7, 8, 10] + extra)
+                np.testing.assert_array_equal(surfaces(survey, .1875)[0].groups, expected)
+                np.testing.assert_array_equal(Surface(survey, visible=True).ids, expected)
+            # Explicit archetype metadata takes precedence over legacy asset names.
+            survey.hour = 11
+            groups[1]["timeFlags"] = None
+            groups[6]["timeFlags"] = 0
+            groups[9]["timeFlags"] = 1 << 11
+            np.testing.assert_array_equal(surfaces(survey, .1875)[0].groups, [1, 7, 8, 10])
 
     def test_rigid_tangent_before_nonuniform_entity_scale(self):
         matrix = [[0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 1, 0], [5, 6, 7, 1]]

@@ -4,21 +4,29 @@ import re
 
 import numpy as np
 
+from .inputs import DEFAULT_HOUR, checked_hour
+
 
 # These drawables add false foreground surfaces in the paired depth captures.
 # Other assets with the same shaders include real walls, lights and signs.
 PROXY_ASSETS = frozenset({
     "dt1_02_rfl_proxy.ydr",
-    "dt1_14_dt1_emissive_dt1_14a.ydr",
-    "dt1_14_dt1_emissive_dt1_14b.ydr",
-    "dt1_14_dt1_emissive_dt1_14c.ydr",
-    "hw1_08_emissive_e.ydr",
-    "id1_26_emissive.ydr",
+    "sm_20_tun1_reflect.ydr",
 })
+
+# Exact Legacy schedules for older surveys without archetype metadata or a catalog.
+LEGACY_TIME_FLAGS = {
+    "dt1_14_dt1_emissive_dt1_14a.ydr": 0x01E0003F,
+    "dt1_14_dt1_emissive_dt1_14b.ydr": 0x01E0003F,
+    "dt1_14_dt1_emissive_dt1_14c.ydr": 0x01E0003F,
+    "hw1_08_emissive_e.ydr": 0x01F0003F,
+    "id1_26_emissive.ydr": 0x01F0003F,
+    "sc1_11_carwash_nightshutters.ydr": 0x000000FC,
+}
 
 # Cached projections, GLBs and derived targets depend on the visibility rules
 # as well as the extractor and proxy list.
-SURFACE_POLICY = "grass-support-banner-v1"
+SURFACE_POLICY = "hourly-visibility-tunnel-v2"
 GRASS_LAYERS = frozenset({"grass_fur.sps", "grass_fur_mask.sps"})
 
 
@@ -39,16 +47,28 @@ def double_sided(group):
                 and re.fullmatch(r"ch1_07_banner_[0-9]+_s\.yft", asset) is not None))
 
 
-def _surface_group(group, visible):
+def _surface_group(group, visible, hour):
     material = group["material"]
+    asset = group.get("asset", "").lower()
+    # Null denotes an ordinary archetype. A zero mask denotes no active hours.
+    flags = group.get("timeFlags", LEGACY_TIME_FLAGS.get(asset))
+    if flags is not None and (type(flags) is not int or not 0 <= flags <= 0xFFFFFFFF):
+        raise ValueError(f"Invalid timeFlags for {asset}")
     return (material["bucket"] in (0, 3)
             and "shadow_proxy" not in material["name"]
             and material["name"] != "cable.sps"
-            and group.get("asset", "").lower() not in PROXY_ASSETS
+            and asset not in PROXY_ASSETS
+            and (flags is None or flags & (1 << hour) != 0)
             and (not visible or bool(group["renderMask"] & 1)))
 
 
-def read_geometry(folder, scene, *, visible=False):
+def read_surface(survey, *, visible=True):
+    """Use the same capture hour for ray casts, occupancy and mesh exports."""
+    return read_geometry(survey.folder, survey.scene, visible=visible, hour=getattr(survey, "hour", DEFAULT_HOUR))
+
+
+def read_geometry(folder, scene, *, visible=False, hour=DEFAULT_HOUR):
+    checked_hour(hour)
     vertices = np.fromfile(folder / "vertices.f32", "<f4").reshape(-1, 8)
     faces = np.fromfile(folder / "faces.i32", "<i4").reshape(-1, 3)
     groups = scene["groups"]
@@ -59,7 +79,7 @@ def read_geometry(folder, scene, *, visible=False):
     # Retain whole triangles whose bounding boxes can intersect the local sphere.
     # Alpha-tested materials are treated as solid. Blended surfaces and decals are omitted.
     # Filter by original group ID so raw streams and attribution remain aligned.
-    keep = np.array([_surface_group(g, visible) for g in groups])[ids]
+    keep = np.array([_surface_group(g, visible, hour) for g in groups])[ids]
     corners = vertices[faces, :3]
     nearest = np.clip(0., corners.min(axis=1), corners.max(axis=1))
     keep &= np.linalg.norm(nearest, axis=1) <= scene["radius"]

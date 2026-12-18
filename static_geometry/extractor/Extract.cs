@@ -57,6 +57,17 @@ class Extract
     readonly string root;
     readonly HashSet<string> references;
 
+    static void IndexTypes(RpfEntry entry, bool supplemental, Dictionary<uint, Archetype> table,
+                           HashSet<uint> added = null)
+    {
+        var file = RpfFile.GetFile<YtypFile>(entry);
+        foreach (var type in file.AllArchetypes ?? Array.Empty<Archetype>())
+        {
+            if (!supplemental) table[type.Hash] = type;
+            else if (table.TryAdd(type.Hash, type)) added?.Add(type.Hash);
+        }
+    }
+
     Extract(string game, string xml, string root, bool rich, bool includeFragments, bool interiors,
             HashSet<string> references)
     {
@@ -98,12 +109,7 @@ class Extract
                     }
                     break;
                 case ".ytyp":
-                    var file = RpfFile.GetFile<YtypFile>(e);
-                    foreach (var t in file.AllArchetypes ?? Array.Empty<Archetype>())
-                    {
-                        if (!supplemental) types[t.Hash] = t;
-                        else if (types.TryAdd(t.Hash, t)) supplementalTypes.Add(t.Hash);
-                    }
+                    IndexTypes(e, supplemental, types, supplementalTypes);
                     break;
             }
         }
@@ -497,6 +503,7 @@ class Extract
                     lodTriangles[2] += Triangles(lods?.Low);
                     lodTriangles[3] += Triangles(lods?.VLow);
                 }
+                uint? timeFlags = type is TimeArchetype timed ? timed.TimeFlags : null;
                 foreach (var (model, cloth) in drawables)
                 foreach (var part in model.DrawableModels?.High ?? Array.Empty<DrawableModel>())
                 {
@@ -513,7 +520,7 @@ class Extract
                         var stream = rich ? RecordSource(raw, g, e, checked((int)(vertices.BaseStream.Position / 32)), pose) : null;
                         var usable = Geometry(vertices, indices, e, xyz, g, rest);
                         groups.Add(new { map = file.NameLower, entity = e.Index, interior = e.MloParent?.Index,
-                            asset = source.NameLower, cloth,
+                            asset = source.NameLower, cloth, timeFlags,
                             hash = type.Hash.Hash, level = level.ToString(), lodTriangles, usable, stream,
                             renderMask = part.RenderMask,
                             triangles = g.IndexBuffer.Indices.Length / 3, material = Material(folder, g.Shader, model, type) });
@@ -530,6 +537,18 @@ class Extract
 
     static void Main(string[] args)
     {
+        // Upgrade visibility on saved High streams without rebuilding their geometry.
+        if (args.Length == 3 && args[1] == "--time-flags")
+        {
+            var table = new Dictionary<uint, Archetype>();
+            foreach (var (entry, supplemental) in Archives(args[0], false))
+                if (entry.NameLower.EndsWith(".ytyp")) IndexTypes(entry, supplemental, table);
+            var flags = table.Values.OfType<TimeArchetype>()
+                .ToDictionary(t => t.Hash.Hash, t => t.TimeFlags);
+            using var output = new FileStream(args[2], FileMode.CreateNew, FileAccess.Write);
+            JsonSerializer.Serialize(output, new { format = "gtageo-time-flags-v1", flags });
+            return;
+        }
         if (args.Length < 5) throw new ArgumentException("game_dir Shaders.xml output_dir radius_m capture_dir [...]");
         float radius = float.Parse(args[3], CultureInfo.InvariantCulture);
         if (!float.IsFinite(radius) || radius <= 0) throw new ArgumentOutOfRangeException("radius_m");

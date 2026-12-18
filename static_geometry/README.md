@@ -56,7 +56,9 @@ Here `$atlas` is the directory containing the numbered station folders. Both `st
 | `--batch-size N` | Process up to N distinct centres per extractor process. Defaults to 8. |
 | `--config` | Use a different GTAGeo TOML file. |
 
-**Resume** by repeating the same command. One writer should own an output directory at a time. Each batch stages files privately and publishes the index last. A failed batch leaves earlier batches usable. `views.csv` is regenerated on a successful build. Exact camera centres share a scene, and identical calibrated cameras at that centre share a projection. Weather and time remain separate view records. Very close positions still have separate meshes. Reuse checks the requested scene and projection hashes, input records and applicable range checksums. The collection fixes the extraction settings, reader and shader hashes, and a local inventory of archive sizes and modification times. Select a new output after changing those inputs. The inventory detects file changes through metadata. It does not hash entire game archives.
+**Resume** by repeating the same command. One writer should own an output directory at a time. Each batch stages files privately and publishes the index last. A failed batch leaves earlier batches usable. `views.csv` is regenerated on a successful build. Exact camera centres share a scene. Identical calibrated cameras at that centre share a projection only within the same GTA hour. Weather and time remain separate view records. Very close positions still have separate meshes. Reuse checks the requested scene and projection hashes, input records and applicable range checksums. The collection fixes the extraction settings, reader and shader hashes, and a local inventory of archive sizes and modification times. Select a new output after changing those inputs. The inventory detects file changes through metadata. It does not hash entire game archives.
+
+Recompile older copies of `MeshDetail.dll` before building. The extractor stores the hourly schedule of each timed archetype alongside the full High streams. [Training geometry](TRAINING.md#hourly-visibility-and-reflections) describes how to use a separate schedule catalog with existing streams.
 
 ## Read the reference
 
@@ -89,7 +91,7 @@ matches = eligible & (static_m > 0) & (abs(static_m - corrected_m) <= 0.05)
 print(matches.sum(), eligible.sum())
 ~~~
 
-Use `ref.for_capture(condition_directory)` to skip loading the images. `view.folder` contains `high.ply` and the optional `high.glb`. `view.entry["agreement"]` holds the atlas counts. `ref.verify()` checks the indexed files against the receipt hashes without reading the original captures.
+Use `ref.for_capture(condition_directory)` to skip loading the images. `view.hour` comes from the atlas `requested_clock` or a metadata CSV's `time` column. Missing clocks default to 11:00. `view.scene.mesh()`, `view.scene.raycast()` and new range maps use the selected hour. Each centre has a shared 11:00 preview in `view.folder` as `high.ply` and optionally `high.glb`. For a different hour, use the corresponding view and call `static_geometry.glb.export(view.scene, path)` with a separate output path. `view.entry["agreement"]` holds the atlas counts. `ref.verify()` checks the indexed files against the receipt hashes without reading the original captures.
 
 ### Data conventions
 

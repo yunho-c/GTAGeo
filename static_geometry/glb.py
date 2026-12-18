@@ -9,7 +9,7 @@ import numpy as np
 
 from . import terrain
 from .materials import rgba, tangents
-from .mesh import double_sided, read_geometry, panel_surface
+from .mesh import double_sided, panel_surface, read_surface
 from .raycast import ALPHA_CUTOFF, TREE_CUTOFF
 from .streams import normalize
 
@@ -218,7 +218,7 @@ class GLB:
 
 
 def export(survey, path, resolution=1024, panels=()):
-    v, f, ids = read_geometry(survey.folder, survey.scene, visible=True)
+    v, f, ids = read_surface(survey)
     out = GLB(survey.scene["center"])
     if not set(panels).issubset(np.unique(ids)):
         raise ValueError("Every wire panel must appear in visible High")

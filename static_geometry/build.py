@@ -12,8 +12,8 @@ import tempfile
 
 import numpy as np
 
-from .inputs import digest
-from .mesh import PROXY_ASSETS, SURFACE_POLICY, read_geometry, trace_panels, write_ply
+from .inputs import DEFAULT_HOUR, checked_hour, digest
+from .mesh import PROXY_ASSETS, SURFACE_POLICY, read_surface, trace_panels, write_ply
 from .reference import (SCHEMA, Scene, check_file, checksum, load_projection, read_index,
                         verify_scene)
 
@@ -59,11 +59,13 @@ def fence_groups(scene, ids):
     return panels
 
 
-def prepare_scene(folder, xyz, profile):
+def prepare_scene(folder, xyz, profile, *, require_time_flags=False):
     scene = Scene(folder, mapped=False)
+    if require_time_flags and scene.time_flags_source != "embedded":
+        raise ValueError("Recompile MeshDetail with timeFlags support before building a new reference")
     if scene.scene["center"] != xyz or not math.isclose(scene.scene["radius"], profile["radius_m"], rel_tol=1e-6):
         raise ValueError(f"Extractor returned a different centre or radius for {folder}")
-    vertices, faces, ids = read_geometry(folder, scene.scene, visible=True)
+    vertices, faces, ids = read_surface(scene)
     if not len(faces):
         raise ValueError(f"No visible static High faces at {xyz}")
     textures = set()
@@ -85,7 +87,7 @@ def prepare_scene(folder, xyz, profile):
     write_ply(folder / "high.ply", vertices, faces, ids)
     panels = fence_groups(scene, ids) if profile["trace_fences"] else []
     summary = dict(center=xyz, triangles=len(faces), groups=len(np.unique(ids)), missing_samplers=missing,
-                   traced_panels=panels)
+                   traced_panels=panels, time_flags_source=scene.time_flags_source)
     if panels:
         wire = trace_panels(scene, vertices, faces, ids, panels, 1)
         write_ply(folder / "wire.ply", *wire)
@@ -134,7 +136,7 @@ def write_table(path, index):
         out = csv.writer(f)
         out.writerow(["kind", "station_id", "condition", "run", "file", "x", "y", "z", "triangles",
                       "mesh", "glb", "wire_mesh", "wire_glb", "projection", "stride",
-                      "valid", "within_5cm", "within_20cm", "misses", "needs_review", "uncalibrated"])
+                      "valid", "within_5cm", "within_20cm", "misses", "needs_review", "uncalibrated", "hour"])
         for view in sorted(index["views"].values(), key=lambda v: v["key"]):
             kind, a, b = view["key"]
             scene = index["scenes"][view["scene"]]
@@ -148,17 +150,17 @@ def write_table(path, index):
             out.writerow([kind, *names, *scene["center"], scene["triangles"], *paths, projection,
                           index["profile"]["stride"] if projection else "",
                           *(stats.get(k, "") for k in ("valid", "within_5cm", "within_20cm", "misses")),
-                          view.get("needs_review", False), view.get("uncalibrated", False)])
+                          view.get("needs_review", False), view.get("uncalibrated", False), view["hour"]])
 
 
 def add_views(stage, root, index, key, sources, checked):
     profile = index["profile"]
-    surface = None
+    surface_hour = surface = None
     last_id, arrays = None, None
-    for item in sorted(sources, key=lambda s: s.projection_id):
+    for item in sorted(sources, key=lambda s: (s.hour, s.projection_id)):
         if item.view_id in index["views"]:
             continue
-        entry = dict(key=item.key, scene=key, source=item.fingerprint)
+        entry = dict(key=item.key, scene=key, source=item.fingerprint, hour=item.hour)
         if item.review:
             entry["needs_review"] = True
         if profile["ranges"]:
@@ -170,14 +172,17 @@ def add_views(stage, root, index, key, sources, checked):
                 if pid in index["projections"]:
                     arrays = load_projection(root, pid, index["projections"][pid])
                 else:
-                    if surface is None:
+                    if surface_hour != item.hour:
                         folder = stage / "scenes" / key
-                        surface = Scene(folder if folder.exists() else root / "scenes" / key, mapped=False).surface
+                        if not folder.exists():
+                            folder = root / "scenes" / key
+                        surface = Scene(folder, mapped=False, hour=item.hour).surface
+                        surface_hour = item.hour
                     arrays, overflow = project(surface, item.camera, stride)
                     temporary = stage / (pid + ".npz")
                     np.savez_compressed(temporary, **arrays)
                     sha = checksum(temporary)
-                    index["projections"][pid] = dict(scene=key, sha256=sha, layer_limit=overflow,
+                    index["projections"][pid] = dict(scene=key, hour=item.hour, sha256=sha, layer_limit=overflow,
                                                       shape=list(arrays["range_m"].shape))
                 last_id = pid
                 checked.add(pid)
@@ -204,12 +209,13 @@ def build(root, sources, extractor, *, radius=45., batch_size=8, ranges=False, s
         raise ValueError("Keep reference outputs outside the game installation")
     by_scene = defaultdict(list)
     for item in sources:
+        checked_hour(item.hour)
         if item.path.parent == root or (item.is_atlas and item.path.parent in root.parents):
             raise ValueError("Choose a separate output directory outside the input captures")
         by_scene[item.scene_id].append(item)
     profile = dict(radius_m=float(radius), ranges=ranges, stride=stride, glb=glb, trace_fences=trace_fences,
-                   surface_policy=SURFACE_POLICY, excluded_proxy_assets=sorted(PROXY_ASSETS),
-                   extractor=extractor.provenance())
+                   preview_hour=DEFAULT_HOUR, surface_policy=SURFACE_POLICY,
+                   excluded_proxy_assets=sorted(PROXY_ASSETS), extractor=extractor.provenance())
     root.mkdir(parents=True, exist_ok=True)
     manifest = root / "index.json"
     if manifest.exists():
@@ -228,7 +234,7 @@ def build(root, sources, extractor, *, radius=45., batch_size=8, ranges=False, s
         (root / name).mkdir(exist_ok=True)
     for item in sources:
         old = index["views"].get(item.view_id)
-        if old and (old["source"] != item.fingerprint or old["scene"] != item.scene_id):
+        if old and (old["source"] != item.fingerprint or old["scene"] != item.scene_id or old["hour"] != item.hour):
             raise ValueError(f"Source changed for {item.key}. Choose a new output directory.")
         if old and ranges and item.is_atlas and not item.uncalibrated:
             from .cameras import checked_range_path
@@ -258,7 +264,9 @@ def build(root, sources, extractor, *, radius=45., batch_size=8, ranges=False, s
             prepared = {}
             if jobs:
                 extractor.extract(stage, jobs, radius)
-                prepared = {key: prepare_scene(stage / "scenes" / key, xyz, profile) for key, xyz in jobs.items()}
+                prepared = {key: prepare_scene(stage / "scenes" / key, xyz, profile,
+                                               require_time_flags=isinstance(extractor, Extractor))
+                            for key, xyz in jobs.items()}
                 index["scenes"].update(prepared)
             for key in batch:
                 add_views(stage, root, index, key, by_scene[key], checked_projections)

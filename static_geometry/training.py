@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import tempfile
+import warnings
 
 import cv2
 import numpy as np
@@ -42,8 +43,13 @@ def confidence(projection, measured, groups, radius, tolerance):
 def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_origin=None):
     """Write derived files outside the reference. Original groups and poses stay intact."""
     scene = view.scene
+    if scene.hour != source.hour:
+        raise ValueError("Training source and geometry use different hours")
     if scene.scene.get("fragmentPose") != "intact-bind-v1":
         raise ValueError("Rebuild this scene with the intact fragment reader before creating targets")
+    if scene.time_flags_source == "legacy-fallback":
+        warnings.warn("Incomplete hourly visibility on legacy High streams. "
+                      "Supply --time-flags or rebuild the reference.")
     capture = source.path.parent
     record = json.loads(source.path.read_bytes())
     if source.uncalibrated or source.review or record["static_scene"]["flagged_pixels"]:
@@ -68,6 +74,8 @@ def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_ori
         counts[key] = int(projection[key].sum())
     info = dict(scene=view.entry["scene"], capture_sha256=source.fingerprint, key=source.key,
                 source_receipt=view.reference.index["scenes"][view.entry["scene"]]["receipt"],
+                hour=scene.hour, time_flags_source=scene.time_flags_source,
+                time_flags_sha256=view.reference.time_flags_sha256 if scene.time_flags_source == "catalog" else None,
                 surface_policy=SURFACE_POLICY, excluded_proxy_assets=sorted(PROXY_ASSETS),
                 grass_instances=len(instances.anchors) if instances.available else None,
                 instance_radius_m=RADIUS_M, instance_offset_z_m=OFFSET_Z_M,
@@ -88,11 +96,11 @@ def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_ori
     return info
 
 
-def prepare(reference, captures, output, stations, condition, **options):
+def prepare(reference, captures, output, stations, condition, *, time_flags=None, **options):
     reference, captures, output = (Path(p).resolve() for p in (reference, captures, output))
     if any(p == output or p in output.parents for p in (reference, captures)):
         raise ValueError("Use a separate destination outside the reference and captures")
-    ref = Reference(reference)
+    ref = Reference(reference, time_flags=time_flags)
     records = static_rgb.training_records(captures)
     duplicates = static_rgb.duplicate_keys(records)
     checked = set()
@@ -126,6 +134,7 @@ if __name__ == "__main__":
         parser.add_argument(name, type=Path)
     parser.add_argument("stations", nargs="+")
     parser.add_argument("--condition", default="daylight")
+    parser.add_argument("--time-flags", type=Path, help="MeshDetail schedule catalog for older High streams")
     parser.add_argument("--cell-m", type=float, required=True, help="Fence resolution and optional grid cell width")
     parser.add_argument("--grid-origin", type=float, nargs=3, help="Lower XYZ corner of a local 64-cubed crop")
     parser.add_argument("--stride", type=int, default=1)

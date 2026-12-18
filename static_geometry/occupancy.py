@@ -4,7 +4,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .mesh import masked, read_geometry
+from .mesh import masked, read_surface
 
 
 class Mesh(NamedTuple):
@@ -74,7 +74,7 @@ def surfaces(scene, resolution):
     """Return (solid, ignore) in local GTA metres, retaining the original group IDs."""
     if not np.isfinite(resolution) or resolution <= 0:
         raise ValueError("Expected a positive resolution in metres")
-    v, f, ids = read_geometry(scene.folder, scene.scene, visible=True)
+    v, f, ids = read_surface(scene)
     uncertain = np.array([masked(g) for g in scene.groups])[ids]
     refined = np.zeros(len(f), bool)
     pieces = ([], [])

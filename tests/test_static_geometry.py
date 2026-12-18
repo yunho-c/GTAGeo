@@ -15,13 +15,14 @@ import process_metadata
 from scripts import atlas_media
 from static_geometry import Reference
 from static_geometry.build import Extractor, build, fence_groups
-from static_geometry.inputs import collect
+from static_geometry.inputs import capture_hour, collect
 
 
 class FixtureReader:
     def __init__(self, game):
         self.game = game
         self.calls = []
+        self.group_fields = {}
 
     def provenance(self):
         return {"fixture": 1}
@@ -42,7 +43,8 @@ class FixtureReader:
             stream = dict(firstVertex=0, offset=0, stride=12, count=3,
                           layout=dict(Position=dict(offset=0, type="Float3")))
             mat = dict(name="default.sps", bucket=0, alpha=None, height=None, maps={"DiffuseSampler": {"file": name}})
-            group = dict(material=mat, stream=stream, asset="sample.ydr", triangles=1, renderMask=255)
+            group = dict(material=mat, stream=stream, asset="sample.ydr", triangles=1, renderMask=255,
+                         hash=123, **self.group_fields)
             (dest / "scene.json").write_text(json.dumps(dict(center=center, groups=[group], radius=radius)))
 
 
@@ -219,6 +221,103 @@ class ReferenceTest(unittest.TestCase):
         self.assertNotEqual(a.entry["key"], b.entry["key"])
         self.assertTrue(b.entry["needs_review"])
         self.assertNotIn("needs_review", a.entry)
+
+    def test_capture_clock_and_metadata_time(self):
+        self.assertEqual(capture_hour(None), 11)
+        self.assertEqual(capture_hour("00:00"), 0)
+        self.assertEqual(capture_hour("23:59:59"), 23)
+        for value in (24, "24:00", "06:60", "01:00:60", "night", ""):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                capture_hour(value)
+        self.csv.write_text(self.header.rstrip() + ";time\n" + row("ground-view/a").rstrip() + ";06:30:00\n")
+        build(self.root, self.entries(), self.reader)
+        self.assertEqual(Reference(self.root).for_view(self.run, "ground-view/a").scene.hour, 6)
+
+    @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
+    def test_hourly_visibility_shares_high_but_separates_projections(self):
+        from static_geometry.occupancy import surfaces
+
+        self.reader.group_fields = dict(timeFlags=(1 << 11) | (1 << 24))
+        records = [dict(atlas(condition), requested_clock=clock) for condition, clock in
+                   (("sun", "11:00"), ("fog", "11:59"), ("night", "22:00"), ("midnight", "00:00"))]
+        sources = collect([self.add_atlas(r) for r in records], None)
+        with patch("static_geometry.cameras.read_range", return_value=np.full((16, 32), 2., np.float32)):
+            build(self.root, sources, self.reader, ranges=True)
+        ref = Reference(self.root)
+        self.assertEqual(ref.verify()["projections"], 3)
+        self.assertEqual(len(self.reader.calls), 1)
+        day, fog, night, midnight = map(ref.for_capture, records)
+        self.assertEqual(day.entry["projection"], fog.entry["projection"])
+        self.assertEqual(day.folder, night.folder)
+        self.assertEqual(day.scene.time_flags_source, "embedded")
+        self.assertTrue(day.ranges()["range_m"].any())
+        catalog = self.base / "flags.json"
+        catalog.write_text(json.dumps(dict(format="gtageo-time-flags-v1", flags={"123": 0})))
+        embedded = Reference(self.root, time_flags=catalog).for_capture(records[0])
+        self.assertEqual(embedded.scene.time_flags_source, "embedded")
+        self.assertEqual(len(embedded.scene.mesh()[1]), 1)
+        self.assertTrue(embedded.ranges()["range_m"].any())
+        self.assertEqual(day.scene.raycast([[0, 1, 0]])[1][0], 0)
+        self.assertEqual(surfaces(day.scene, .1875)[0].groups.tolist(), [0])
+        for view in (night, midnight):
+            self.assertFalse(view.ranges()["range_m"].any())
+            self.assertEqual(view.scene.raycast([[0, 1, 0]])[1][0], -1)
+            self.assertFalse(len(view.scene.mesh()[1]))
+            self.assertFalse(len(surfaces(view.scene, .1875)[0].groups))
+            self.assertEqual(len(view.scene.faces), 1)
+        ref.index["projections"][night.entry["projection"]]["hour"] = 11
+        (self.root / "index.json").write_text(json.dumps(ref.index))
+        with self.assertRaisesRegex(ValueError, "wrong hour"):
+            Reference(self.root)
+
+    def test_outdated_native_reader_cannot_publish_a_new_batch(self):
+        reader = Extractor(Path("dotnet"), self.base / "MeshDetail.dll", self.reader.game, Path("Shaders.xml"))
+        with patch.object(Extractor, "extract", self.reader.extract), \
+                patch.object(Extractor, "provenance", self.reader.provenance), \
+                self.assertRaisesRegex(ValueError, "Recompile MeshDetail"):
+            build(self.root, self.entries(), reader)
+        self.assertFalse(Reference(self.root).index["views"])
+        self.assertFalse(list((self.root / "scenes").iterdir()))
+
+    @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
+    def test_catalog_cannot_relabel_precomputed_ranges(self):
+        record = dict(atlas(), requested_clock="22:00", depth_projections=[{}] * 6)
+        build(self.root, collect([self.add_atlas(record)], None), self.reader, ranges=True)
+        catalog = self.base / "flags.json"
+        catalog.write_text(json.dumps(dict(format="gtageo-time-flags-v1", flags={"123": 1 << 11})))
+        view = Reference(self.root, time_flags=catalog).for_capture(record)
+        self.assertFalse(len(view.scene.mesh()[1]))
+        with self.assertRaisesRegex(ValueError, "Rebuild saved ranges"):
+            view.ranges()
+
+    def test_legacy_schedule_catalog_and_unchanged_streams(self):
+        record = dict(atlas(), requested_clock="22:00")
+        build(self.root, collect([self.add_atlas(record)], None), self.reader)
+        ref = Reference(self.root)
+        # Legacy indices did not retain the capture hour.
+        del ref.index["profile"]["preview_hour"]
+        del ref.for_capture(record).entry["hour"]
+        (self.root / "index.json").write_text(json.dumps(ref.index))
+        catalog = self.base / "flags.json"
+
+        def write(value):
+            catalog.write_text(json.dumps(dict(format="gtageo-time-flags-v1", flags={"123": value})))
+
+        write(1 << 11)
+        upgraded = Reference(self.root, time_flags=catalog)
+        scene = upgraded.for_capture(record).scene
+        self.assertEqual(scene.hour, 22)
+        self.assertEqual(scene.time_flags_source, "catalog")
+        self.assertEqual(upgraded.time_flags_sha256, hashlib.sha256(catalog.read_bytes()).hexdigest())
+        self.assertFalse(len(scene.mesh()[1]))
+        original = Reference(self.root).for_capture(record).scene
+        self.assertEqual(original.time_flags_source, "legacy-fallback")
+        self.assertNotIn("timeFlags", original.groups[0])
+        self.assertEqual(len(original.mesh()[1]), 1)
+        for value in (-1, True, 1.5, 1 << 32):
+            write(value)
+            with self.assertRaisesRegex(ValueError, "time flags"):
+                Reference(self.root, time_flags=catalog)
 
     @unittest.skipUnless(importlib.util.find_spec("OpenEXR"), "Install static_geometry/requirements.txt")
     def test_no_opencv_exr_codec(self):
