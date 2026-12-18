@@ -17,7 +17,7 @@ partial class Extract
 {
     const string Format = "gtageo-world-tiles-v2";
     const int PreviewHour = 11;
-    const string Policy = "hourly-visibility-tunnel-v2";
+    const string Policy = "hourly-lamps-tree-alpha-v3";
     static readonly string[] Proxies = {"dt1_02_rfl_proxy.ydr", "sm_20_tun1_reflect.ydr"};
     static readonly JsonSerializerOptions Schema = new() { IncludeFields = true };
     static void Save(string path, object data)
@@ -222,6 +222,7 @@ partial class Extract
         string shader = part.material.GetProperty("name").GetString();
         return (part.mask & 1) != 0 && (bucket == 0 || bucket == 3) &&
             !shader.Contains("shadow_proxy") && shader != "cable.sps" &&
+            !(shader == "emissivenight_geomnightonly.sps" && hour >= 6 && hour < 20) &&
             !Proxies.Contains(asset.name) && (!asset.timeFlags.HasValue || (asset.timeFlags.Value & (1u << hour)) != 0);
     }
 

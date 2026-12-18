@@ -105,6 +105,7 @@ class ReaderTests(unittest.TestCase):
         meta = json.loads(path.read_bytes())
         asset = meta["assets"]["1"]
         asset["groups"][1]["cloth"] = True
+        asset["groups"][2]["material"]["name"] = "emissivenight_geomnightonly.sps"
         meta["assets"]["2"] = dict(asset, timeFlags=8)
         meta["assets"]["3"] = dict(asset, name="sm_20_tun1_reflect.ydr")
         meta["placements"][1]["hash"] = 2
@@ -123,7 +124,7 @@ class ReaderTests(unittest.TestCase):
         self.assertIsNone(scene["groups"][1]["timeFlags"])
         self.assertEqual(scene["groups"][4]["timeFlags"], 8)
         self.assertEqual(base64.b64decode(scene["grassBatches"][0]["instances"]), packed[:16])
-        for hour, expected in [(11,[1,2]), (3,[1,2,4])]:
+        for hour, expected in [(11,[1]), (3,[1,2,4])]:
             out = self.root / str(hour)
             subprocess.run([runtime(), self.tool, "ply", out, self.root/"jobs.json","45",self.world,str(hour)],
                            check=True)

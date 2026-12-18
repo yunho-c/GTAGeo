@@ -26,7 +26,7 @@ LEGACY_TIME_FLAGS = {
 
 # Cached projections, GLBs and derived targets depend on the visibility rules
 # as well as the extractor and proxy list.
-SURFACE_POLICY = "hourly-visibility-tunnel-v2"
+SURFACE_POLICY = "hourly-lamps-tree-alpha-v3"
 GRASS_LAYERS = frozenset({"grass_fur.sps", "grass_fur_mask.sps"})
 
 
@@ -49,14 +49,19 @@ def double_sided(group):
 
 def _surface_group(group, visible, hour):
     material = group["material"]
+    shader = material["name"]
     asset = group.get("asset", "").lower()
     # Null denotes an ordinary archetype. A zero mask denotes no active hours.
     flags = group.get("timeFlags", LEGACY_TIME_FLAGS.get(asset))
     if flags is not None and (type(flags) is not int or not 0 <= flags <= 0xFFFFFFFF):
         raise ValueError(f"Invalid timeFlags for {asset}")
+    # Only the night overlay shares this schedule. The same drawable can
+    # contain an all-day pole, fixture and ordinary emissive surfaces.
+    if shader == "emissivenight_geomnightonly.sps" and 6 <= hour < 20:
+        return False
     return (material["bucket"] in (0, 3)
-            and "shadow_proxy" not in material["name"]
-            and material["name"] != "cable.sps"
+            and "shadow_proxy" not in shader
+            and shader != "cable.sps"
             and asset not in PROXY_ASSETS
             and (flags is None or flags & (1 << hour) != 0)
             and (not visible or bool(group["renderMask"] & 1)))

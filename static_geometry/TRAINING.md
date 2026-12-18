@@ -4,7 +4,9 @@ Use the intact High mesh for structural surfaces. Use the alpha-aware tracer for
 
 ## Hourly visibility and reflections
 
-The [surface reader](mesh.py) always excludes the reflection proxies `dt1_02_rfl_proxy.ydr` and `sm_20_tun1_reflect.ydr`. The latter otherwise blocks rays into the tunnel. Other drawables, including the previously excluded emissive overlays, follow their archetype schedules. For example, `hw1_08_emissive_e.ydr` is active from 20:00 up to 06:00. The car wash shutters are active from 02:00 up to 08:00.
+The [surface reader](mesh.py) always excludes the reflection proxies `dt1_02_rfl_proxy.ydr` and `sm_20_tun1_reflect.ydr`. The latter otherwise blocks rays into the tunnel. Other drawables follow their archetype schedules. For example, `hw1_08_emissive_e.ydr` is active from 20:00 up to 06:00. The car wash shutters are active from 02:00 up to 08:00.
+
+Within an active drawable, the reader hides only the lamp layer with shader `emissivenight_geomnightonly.sps` from 06:00 up to 20:00. This leaves fixtures, poles and ordinary `emissivenight.sps` groups on their usual schedules. The transition hours are estimates based on the most frequent night schedule in the Legacy catalog. The captures establish the state at four times, without pinpointing either transition.
 
 New extractions retain the High geometry, group IDs and source attributes at every hour. A group's `timeFlags` is null for ordinary archetypes. For timed archetypes, bit 0 represents midnight and bit 23 represents 23:00. Higher bits have no effect on visibility. Mesh selection, ray casts, solid and ignore surfaces all use the capture hour. The shared PLY and GLB previews use 11:00. No camera-dependent LOD switch enters supervision.
 
@@ -18,6 +20,14 @@ dotnet "$reader\MeshDetail.dll" "$game" --time-flags "$out\time-flags.json"
 In Python, use `Reference(root, time_flags=path)`. The catalog fills missing schedules by archetype hash in memory. Embedded metadata takes priority. Without either source, the reader knows only the five previously excluded emissive drawables and the car wash shutters by name. This fallback is incomplete. Use a catalog or fresh extraction for training.
 
 Previously saved PLY, GLB, range maps and targets keep their original settings. Rebuild cached projections to use the new rules. Regenerate targets in a separate directory. Include the source receipt, export settings, `hour`, `time_flags_source`, `time_flags_sha256`, `surface_policy` and `excluded_proxy_assets` from `targets.json` in downstream cache keys.
+
+## Tree alpha filtering
+
+Under `hourly-lamps-tree-alpha-v3`, `project()` filters the alpha masks of two-sided `trees_*` materials using the estimated footprint of a native camera pixel. It uses projected triangle area, UV density, range and camera intrinsics to interpolate between averaged mip levels. The cutoff stays at 0.25. Changing the sampling stride leaves the footprint unchanged. Other cutouts retain their existing 0.5 threshold and the training wire-fence filter remains separate.
+
+Tree cards remain in the High streams and the occupancy ignore mesh. Hits on masked surfaces and rays passing through foliage retain their uncertainty indicators. For directions without camera intrinsics, `Scene.raycast()` uses point samples. To supply a known angular footprint directly, pass `tree_footprint` to `scene.surface.reference_hits()`. For Street View this value is `static_geometry.cameras.atlas_pixel(camera)`.
+
+Both changes work on existing rich references. Rerun the training exporter above into a fresh output path. Older pinned tile readers still produce their original fast PLYs. Use rich replay with the current Python reader for the new rules on those stores.
 
 ## Shared props and cloth
 
@@ -77,6 +87,19 @@ The same 60 daylight training scenes were scored against `a760821` with unchange
 | All eligible | 18,423,749 | 419,507 → 401,725 | 388,896 → 382,430 |
 
 A separate build paired stations 1773, 2550, 2803, 3118 and 3574 with the 11:00 zero-wind captures and archived 06:30, 18:30 and 22:00 conditions. Only the 11:00 captures were zero-wind recaptures. The High vertex, face and source buffers matched the earlier extraction byte for byte. At station 3118 the shutters received 1,120 sampled hits at 06:30 and zero at the other hours. At station 2550 the 22:00 projection recovered 841 matches at 5 cm with zero losses. At stations 3118 and 3574 the schedule catalog and new extraction produced identical daylight visibility arrays, occupancy grids and solid and ignore meshes.
+
+### Tree filtering and daylight lamp check
+
+Compared with `296efe5`, the same 60 zero-wind daylight training scenes retained their High streams, hour catalog, wire-fence filtering and ray eligibility. The table includes all measured rays in each subset regardless of mask status.
+
+| Sample | Rays | Failures at 5 cm before → after | Failures at 9.375 cm before → after |
+|---|---:|---:|---:|
+| Off-edge | 16,773,209 | 34,790 → 31,603 | 26,970 → 24,270 |
+| Including edges | 18,423,749 | 401,725 → 342,650 | — |
+
+Tree filtering recovered 3,824 off-edge matches and lost 1,231 at 5 cm. All regressions were already marked uncertain. The daylight lamp rule recovered 594 more with zero off-edge losses. The combined projection improved 51 cameras, tied eight and lost six matches at one. No neighboring camera measurements or alternative geometry levels enter the projection.
+
+For 281 off-edge lamp rays across 17 cameras with over 10 cm between the competing surfaces, the background matched at 06:30, 11:00 and 18:30. The lamp layer matched at 22:00. Every match was within 5 mm. Only the 11:00 observations used the zero-wind recapture. These are diagnostic scenes used during development.
 
 ## Screen RGB first
 

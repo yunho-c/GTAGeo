@@ -109,12 +109,16 @@ def perspective(camera):
     return tuple(map(int, size[::-1])), (axes[:, [0, 2, 1]] * [1, -1, 1]) @ np.linalg.inv(k)
 
 
-def fence_pixel(camera):
+def atlas_pixel(camera):
     """Angular footprint of a source cubemap pixel, independent of panorama subsampling."""
     focal = np.array([[v["camera"]["K"][i][i] for i in (0, 1)] for v in camera["views"][:6]])
     if focal.shape != (6, 2) or not np.allclose(focal, focal[0, 0]) or not focal[0, 0] > 0:
         raise ValueError("Expected six equal, square depth cameras")
     return float(1. / focal[0, 0])
+
+
+# Existing fence audits import this name.
+fence_pixel = atlas_pixel
 
 
 def project(surface, camera, stride, *, filter_fences=False):
@@ -128,8 +132,11 @@ def project(surface, camera, stride, *, filter_fences=False):
         side = camera["views"][0]["camera"]["resolution"][0]
         h, w = 2 * side, 4 * side
         offset = (-2/16, -6/16) if camera["samples"] == [4]*6 else (0., 0.)
+        pixel = atlas_pixel(camera)
     else:
         (h, w), basis = perspective(camera)
+        # Equivalent square pixel for the isotropic texture footprint.
+        pixel = np.sqrt(np.linalg.norm(np.cross(basis[:, 0], basis[:, 1])))
     shape = (len(range(0, h, stride)), len(range(0, w, stride)))
     result = dict(range_m=np.zeros(shape, np.float32), group_id=np.full(shape, -1, np.int32),
                   valid_ray=np.zeros(shape, bool), through_mask=np.zeros(shape, bool),
@@ -137,7 +144,8 @@ def project(surface, camera, stride, *, filter_fences=False):
     if atlas:
         result["capture_scale"] = np.ones(shape, np.float32)
     limit = 0
-    options = dict(fence_footprint=fence_pixel(camera)) if filter_fences and atlas else {}
+    # A larger stride samples fewer rays without enlarging the camera pixels.
+    options = dict(tree_footprint=pixel, fence_footprint=pixel if filter_fences and atlas else 0.)
     rows = max(1, 262144 // shape[1])
     for y in range(0, shape[0], rows):
         start, stop = y*stride, min(h, (y+rows)*stride)

@@ -49,7 +49,7 @@ class Surface:
         return np.where(face >= 0, hit["tfar"], np.inf), face, np.column_stack((1-u-v, u, v))
 
     def trace(self, origins, rays, policy="cutout", threshold=ALPHA_CUTOFF, footprint=0., layers=32, foliage=None,
-              *, fence_footprint=0., through_mask=None, skip_grass=False):
+              *, fence_footprint=0., tree_footprint=0., through_mask=None, skip_grass=False):
         limit = {"solid": 0, "cutout": 1, "all": 2}[policy]
         count = len(rays)
         depth = np.full(count, np.inf, np.float32)
@@ -79,9 +79,11 @@ class Surface:
                     path = self.folder / m["path"]
                     tex = pyramid(path, m["height"], m["width"])
                     pixel = footprint
-                    if (fence_footprint > 0 and material["name"].startswith("cutout_fence")
-                            and material["samplers"].get("DiffuseSampler", "").lower()
-                            == "prop_fnc_wiremeshprop_fnc_wiremesh_a"):
+                    if self.mask[i] == 2 and tree_footprint > 0:
+                        pixel = tree_footprint
+                    elif (fence_footprint > 0 and material["name"].startswith("cutout_fence")
+                          and material["samplers"].get("DiffuseSampler", "").lower()
+                          == "prop_fnc_wiremeshprop_fnc_wiremesh_a"):
                         pixel = fence_footprint
                     if pixel > 0:
                         lod = mip_level(corners, rays[current[idx]], distance[idx], m, pixel)
@@ -103,10 +105,10 @@ class Surface:
             start[active] = distance[skip] + .0001
         return depth, hits, len(active)
 
-    def reference_hits(self, origins, rays, *, fence_footprint=0., through_mask=None):
-        """Return radial metres, group IDs and overflow count. Optionally flag uncertain paths."""
-        depth, hit, limit = self.trace(origins, rays, "all", foliage=TREE_CUTOFF,
-                                       fence_footprint=fence_footprint, through_mask=through_mask)
+    def reference_hits(self, origins, rays, *, fence_footprint=0., tree_footprint=0., through_mask=None):
+        """Return radial metres, group IDs and overflow count. Zero footprints trace point rays."""
+        options = dict(foliage=TREE_CUTOFF, tree_footprint=tree_footprint, fence_footprint=fence_footprint)
+        depth, hit, limit = self.trace(origins, rays, "all", through_mask=through_mask, **options)
         valid = (hit >= 0) & (depth > 0) & (depth <= self.radius)
         groups = np.full(len(hit), -1, np.int32)
         groups[valid] = self.ids[hit[valid]]
@@ -115,8 +117,7 @@ class Surface:
         # silhouettes or when there is no nearby opaque backing in range.
         idx = np.flatnonzero(valid & self.grass[groups])
         if len(idx):
-            back, face, _ = self.trace(origins[idx], rays[idx], "all", foliage=TREE_CUTOFF,
-                                       fence_footprint=fence_footprint, skip_grass=True)
+            back, face, _ = self.trace(origins[idx], rays[idx], "all", skip_grass=True, **options)
             j = np.flatnonzero((face >= 0) & (back <= self.radius))
             gap = back[j] - depth[idx[j]]
             support = (self.opaque[self.ids[face[j]]] & (gap > 0) & (gap <= GRASS_MAX_GAP_M)

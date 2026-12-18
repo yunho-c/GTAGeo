@@ -236,6 +236,36 @@ class GeometryTargetTest(unittest.TestCase):
             groups[9]["timeFlags"] = 1 << 11
             np.testing.assert_array_equal(surfaces(survey, .1875)[0].groups, [1, 7, 8, 10])
 
+    @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
+    def test_night_lamp_layer_respects_hour_and_archetype_schedule(self):
+        from static_geometry.raycast import Surface
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shaders = ["emissivenight_geomnightonly.sps", "emissivenight.sps", "normal.sps"]
+            groups = [dict(asset="prop_streetlight_03c.yft", triangles=1, renderMask=1,
+                           material=dict(name=s, bucket=0, alpha=None)) for s in shaders]
+            survey = SimpleNamespace(folder=root, groups=groups, scene=dict(radius=45, groups=groups))
+            vertices = np.zeros((3, 3, 8), "<f4")
+            for y, v in enumerate(vertices, 1):
+                v[:, :3] = [[-1, y, -1], [1, y, -1], [0, y, 1]]
+            vertices.tofile(root / "vertices.f32")
+            np.arange(9, dtype="<i4").tofile(root / "faces.i32")
+            for hour in (0, 5, 6, 11, 18, 19, 20, 22, 23):
+                with self.subTest(hour=hour):
+                    survey.hour = hour
+                    expected = [1, 2] if 6 <= hour < 20 else [0, 1, 2]
+                    surface = Surface(survey, visible=True)
+                    np.testing.assert_array_equal(surface.ids, expected)
+                    np.testing.assert_array_equal(surfaces(survey, .1875)[0].groups, expected)
+                    z, ids, _ = surface.reference_hits(np.zeros((1, 3)), np.array([[0., 1., 0.]]))
+                    self.assertEqual(ids.item(), expected[0])
+                    self.assertAlmostEqual(z.item(), expected[0] + 1, places=5)
+            groups[0]["timeFlags"] = 1 << 11
+            for hour in (11, 22):
+                survey.hour = hour
+                np.testing.assert_array_equal(Surface(survey).ids, [1, 2])
+
     def test_rigid_tangent_before_nonuniform_entity_scale(self):
         matrix = [[0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 1, 0], [5, 6, 7, 1]]
         stream = dict(rotation=[0, 0, 0, 1], scale=[2, 1, 1], pose=dict(kind="rigid", matrix=matrix))
@@ -320,6 +350,49 @@ class GeometryTargetTest(unittest.TestCase):
             self.assertTrue(crossed[0])
             mat["samplers"]["DiffuseSampler"] = "other"
             self.assertAlmostEqual(surface.reference_hits(o, d, fence_footprint=1.)[0][0], 2, places=5)
+
+    @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
+    def test_tree_alpha_uses_native_pixel_footprint_only_for_trees(self):
+        from static_geometry.raycast import Surface
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            v = np.zeros((6, 8), "<f4")
+            v[:3, :3] = [[-1, 2, -1], [1, 2, -1], [0, 2, 1]]
+            v[3:, :3] = v[:3, :3] * 2
+            v[:3, 6:] = v[:3, [0, 2]] + .125
+            v.tofile(root / "vertices.f32")
+            np.arange(6, dtype="<i4").tofile(root / "faces.i32")
+            camera = dict(K=[[2, 0, .5], [0, 2, .5], [0, 0, 1]], rotation=[0, 0, 0])
+            # Align the first panorama sample with the same ray as the perspective camera.
+            cube = dict(K=[[2, 0, 1], [0, 2, 1], [0, 0, 1]], resolution=[4, 4],
+                        camera_to_world=[[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]])
+            atlas = dict(views=[dict(heading="_" + h, camera=cube) for h in "NSEWUD"],
+                         samples=[1]*6, ground_center=[0, 0, 0])
+            # The centre texel is opaque on the sparse mask, transparent on the
+            # dense one. The dense average lies between the two alpha cutoffs.
+            for name, opaque, point, filtered in [
+                    ("sparse", [0], 0, 1),
+                    ("dense", [2, 6, 8, 9, 10], 1, 0)]:
+                path = root / (name + ".u8")
+                texture = np.zeros(16, np.uint8)
+                texture[opaque] = 255
+                texture.tofile(path)
+                mask = dict(path=path.name, width=4, height=4)
+                for shader in ("trees_normal.sps", "cutout.sps"):
+                    mat = dict(name=shader, bucket=3, alpha=mask)
+                    groups = [dict(triangles=1, material=m) for m in (mat, dict(name="wall", bucket=0, alpha=None))]
+                    surface = Surface(SimpleNamespace(folder=root, groups=groups, scene=dict(radius=45, groups=groups)))
+                    d = np.array([[0., 1., 0.]])
+                    self.assertEqual(surface.reference_hits(np.zeros_like(d), d)[1].item(), point)
+                    expected = filtered if shader.startswith("trees_") else point
+                    for source, fences in [(camera, False), (atlas, False), (atlas, True)]:
+                        arrays, _ = project(surface, source, 1, filter_fences=fences)
+                        self.assertEqual(arrays["group_id"][0, 0], expected)
+                        self.assertEqual(arrays["through_mask"][0, 0], shader.startswith("trees_") and expected == 1)
+                    # A sharp source image stays sharp even when tracing only every fourth pixel.
+                    sharp = dict(camera, K=[[12, 0, .5], [0, 12, .5], [0, 0, 1]])
+                    self.assertEqual(project(surface, sharp, 4)[0]["group_id"].item(), point)
 
     def test_quality_masks_and_longitude_seam(self):
         measured = np.full((3, 9), 2., dtype=np.float32)
