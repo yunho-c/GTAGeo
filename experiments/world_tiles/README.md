@@ -1,10 +1,10 @@
 # Instanced High geometry tiles
 
-This tool builds a spatial index from the Legacy game archives and reconstructs meshes offline. Use the [v2 landmass](LANDMASS_V2.md) for the shared x64c props, fragment cloth, procedural placement metadata and hourly visibility. Each published store includes the matching reader. The production collector and its installed DLL remain independent.
+This tool builds a spatial index from the Legacy game archives and reconstructs meshes offline. The [v3 landmass](LANDMASS_V3.md) adds 152 recovered placements and daylight lamp filtering to the [v2 landmass](LANDMASS_V2.md) with shared x64c props, fragment cloth, procedural placement metadata and hourly visibility. Each published store includes its matching reader. The production collector and its installed DLL remain independent.
 
 See the [O16W pilot measurements](BENCHMARK.md) for paired timings, the [station atlas](ATLAS.md) for the 657 surveyed tiles and the [v1 landmass](LANDMASS.md) for the original 7,800-tile base map and its validation.
 
-The [placement recovery audit](RECOVERY.md) explains the remaining 172 v2 records. Current builds include the 152 newly resolved in-world placements. The regional validation store and inspection-only exports are separate from the published landmass.
+The [placement recovery audit](RECOVERY.md) accounts for all 172 v2 omissions. The regional validation store and inspection-only exports are separate from the published landmass.
 
 ## Layout and query semantics
 

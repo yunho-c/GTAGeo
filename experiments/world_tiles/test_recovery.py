@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Check recovered placement identity, rest transforms and packed skin attributes."""
+import json
 import os
 from pathlib import Path
+import tempfile
 import unittest
 
 import numpy as np
@@ -9,6 +11,57 @@ import numpy as np
 from static_geometry.reference import check_file
 from .benchmark import read
 from .recovery import check_position, check_skin, placement
+from .recovery_audit import delta, placement_order, placements
+
+
+class LandmassRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.layout = dict(maps=[dict(name="a")], tiles=["0_0"])
+        self.first = dict(map=0, entity=1, interior=None, hash=11)
+        self.last = dict(map=0, entity=2, interior=None, hash=22)
+        self.site = dict(map="a", entity=3, interior=0, hash=33, position=[1,2,3], scale=[1,1,1])
+        self.extra = dict(map=0, entity=3, interior=0, hash=33,
+                          transform=dict(position=[1,2,3], scale=[1,1,1]))
+        self.sites = {placement(self.site): self.site}
+
+    def test_recovered_tile_indices_retain_source_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worlds = []
+            for name, records in (("v2", [self.first, self.last]), ("v3", [self.first, self.extra, self.last])):
+                folder = Path(tmp) / name
+                folder.mkdir()
+                obj = dict(assets={}, placements=records, **self.layout)
+                (folder/"world.json").write_text(json.dumps(obj, separators=(",", ":")), encoding="utf8")
+                worlds.append(placements(folder))
+            layout, mapping, additions = placement_order(*worlds, self.sites)
+            self.assertEqual(layout, self.layout)
+            self.assertEqual(mapping, [0, None, 1])
+            self.assertEqual(additions, {placement(self.site): 1})
+
+    def test_missing_shifted_duplicate_and_reordered_placements_fail(self):
+        def stream(*items):
+            yield self.layout
+            yield from (json.dumps(i).encode() for i in items)
+
+        moved = dict(self.extra, transform=dict(position=[1,2,4], scale=[1,1,1]))
+        for records in ([self.first, self.last], [self.first, moved, self.last],
+                        [self.first, self.extra, self.extra, self.last],
+                        [self.last, self.extra, self.first], [self.first, self.extra]):
+            with self.subTest(records=records), self.assertRaises(ValueError):
+                placement_order(stream(self.first, self.last), stream(*records), self.sites)
+
+    def test_separate_recovery_and_daylight_filter_even_with_zero_net_change(self):
+        old = dict(station="station-00001", split="train", scene="one", tile_sha256="a", triangles="100")
+        control = dict(old, v2_sha256="a", direct_sha256="b", tile_sha256="b", triangles="120", delta="20")
+        current = dict(old, direct_sha256="c", tile_sha256="c")
+        result = delta(old, current, control)
+        self.assertEqual((result["recovered"], result["daylight_hidden"], result["net"]), (20, 20, 0))
+        unchanged = dict(old, direct_sha256="a")
+        self.assertEqual(delta(old, unchanged, None)["net"], 0)
+        for bad in (dict(current, triangles="121"), dict(current, triangles="120"),
+                    dict(current, direct_sha256="a"), dict(current, split="test")):
+            with self.assertRaises(ValueError):
+                delta(old, bad, control)
 
 
 class RecoveryTests(unittest.TestCase):
