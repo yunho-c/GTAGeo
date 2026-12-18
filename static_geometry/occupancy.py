@@ -4,18 +4,13 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .mesh import read_geometry
+from .mesh import masked, read_geometry
 
 
 class Mesh(NamedTuple):
     vertices: np.ndarray
     faces: np.ndarray
     groups: np.ndarray
-
-
-def masked(group):
-    material = group["material"]
-    return bool(material.get("alpha") or material["bucket"] == 3)
 
 
 def _mask_bounds(uv, summed, shape):

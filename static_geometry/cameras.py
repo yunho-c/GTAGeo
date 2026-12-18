@@ -132,7 +132,8 @@ def project(surface, camera, stride, *, filter_fences=False):
         (h, w), basis = perspective(camera)
     shape = (len(range(0, h, stride)), len(range(0, w, stride)))
     result = dict(range_m=np.zeros(shape, np.float32), group_id=np.full(shape, -1, np.int32),
-                  valid_ray=np.zeros(shape, bool))
+                  valid_ray=np.zeros(shape, bool), through_mask=np.zeros(shape, bool),
+                  near_instance=np.zeros(shape, bool))
     if atlas:
         result["capture_scale"] = np.ones(shape, np.float32)
     limit = 0
@@ -155,10 +156,18 @@ def project(surface, camera, stride, *, filter_fences=False):
             raise ValueError("Nonfinite camera rays")
         result["valid_ray"][y:y+rows] = valid
         if valid.any():
-            d, group, overflow = surface.reference_hits(origins[valid], rays[valid], **options)
+            o, r = origins[valid], rays[valid]
+            crossed = np.zeros(len(r), bool)
+            d, group, overflow = surface.reference_hits(o, r, through_mask=crossed, **options)
             limit += overflow
             result["range_m"][y:y+rows][valid] = d
             result["group_id"][y:y+rows][valid] = group
+            result["through_mask"][y:y+rows][valid] = crossed
+            if len(surface.instances.anchors):
+                hit = group >= 0
+                near = np.zeros(len(r), bool)
+                near[hit] = surface.instances.contains(o[hit] + r[hit] * d[hit, None])
+                result["near_instance"][y:y+rows][valid] = near
     return result, limit
 
 

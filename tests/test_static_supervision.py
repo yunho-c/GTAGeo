@@ -1,4 +1,5 @@
 """Training geometry and RGB screening checks with synthetic inputs only."""
+import base64
 import hashlib
 import importlib.util
 import json
@@ -11,7 +12,8 @@ from unittest.mock import patch
 import numpy as np
 
 from scripts import atlas_media, static_rgb
-from static_geometry.cameras import fence_pixel
+from static_geometry.cameras import fence_pixel, project
+from static_geometry.grass import GrassMask
 from static_geometry.materials import tangents
 from static_geometry.occupancy import Mesh, fence_pieces, rasterize, surfaces
 from static_geometry.training import confidence
@@ -64,8 +66,103 @@ class RGBScreenTest(unittest.TestCase):
 
 
 class GeometryTargetTest(unittest.TestCase):
+    def test_packed_grass_placements_and_legacy_scenes(self):
+        import struct
+
+        # The source coordinates are unsigned fractions of the batch AABB.
+        payload = struct.pack("<3H10B", 16384, 32768, 0, *range(10))
+        batch = dict(min=[100, 200, 10], max=[104, 206, 12],
+                     instances=base64.b64encode(payload).decode())
+        scene = dict(center=[101, 203, 10], grassBatches=[batch])
+        grass = GrassMask(scene)
+        np.testing.assert_allclose(grass.anchors, [[0, 0, 0]])
+        np.testing.assert_array_equal(grass.contains(np.array([[0, 0, .3], [0, 0, -.4], [1, 0, .2]])),
+                                      [True, False, False])
+        grid = grass.grid([0, 0, 0], .25, (5, 5, 5))
+        self.assertTrue(grid[0, 0, 1])
+        self.assertFalse(grid[4, 4, 4])
+        self.assertTrue(GrassMask(dict(grassBatches=[])).available)
+        legacy = GrassMask({})
+        self.assertFalse(legacy.available)
+        self.assertFalse(legacy.grid([0, 0, 0], .25, (2, 2, 2)).any())
+        batch["instances"] = base64.b64encode(payload[:-1]).decode()
+        with self.assertRaises(ValueError):
+            GrassMask(scene)
+
     @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
-    def test_standalone_cloth_is_two_sided_without_duplicate_faces(self):
+    def test_grass_requires_close_opaque_support_and_retains_uncertainty(self):
+        from static_geometry.raycast import Surface
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            grass = dict(name="grass_fur_mask.sps", bucket=3, alpha=None)
+            ground = dict(name="terrain.sps", bucket=0, alpha=None)
+            # Parallel triangles seen from the front. Keep both in the raw geometry.
+            def trace(distance, material=ground, slope=0., radius=45.):
+                v = np.zeros((6, 8), "<f4")
+                v[:3, :3] = [[-1, 1, -1], [1, 1, -1], [0, 1, 1]]
+                v[3:, :3] = v[:3, :3] * distance
+                v.tofile(root / "vertices.f32")
+                np.arange(6, dtype="<i4").tofile(root / "faces.i32")
+                groups = [dict(triangles=1, renderMask=1, material=m) for m in (grass, material)]
+                survey = SimpleNamespace(folder=root, groups=groups, scene=dict(radius=radius, groups=groups))
+                surface = Surface(survey, visible=True)
+                self.assertEqual(len(surface.faces), 2 if distance <= radius else 1)
+                origins = np.zeros((2, 3))
+                rays = np.array([[0., 1., slope], [1., 0., 0.]])
+                rays /= np.linalg.norm(rays, axis=1)[:, None]
+                crossed = np.zeros(2, bool)
+                depths, ids, limit = surface.reference_hits(origins, rays, through_mask=crossed)
+                self.assertEqual(limit, 0)
+                self.assertEqual((depths[1], ids[1], crossed[1]), (0., -1, False))
+                self.assertAlmostEqual(depths[0], (1 if ids[0] == 0 else distance) / rays[0, 1], places=5)
+                return ids[0], crossed[0]
+
+            self.assertEqual(trace(1.2), (1, True))
+            self.assertEqual(trace(1.2, radius=1.1), (0, False))
+            self.assertEqual(trace(1.2, slope=-.2, radius=1.21), (0, False))
+            self.assertEqual(trace(1.2, slope=-.4), (0, False))
+            self.assertEqual(trace(2), (0, False))
+            self.assertEqual(trace(1.1, grass), (0, False))
+            self.assertEqual(trace(1.1, dict(ground, name="cutout.sps")), (0, False))
+            grass["name"] = "grass_fur.sps"
+            self.assertEqual(trace(1.01), (1, True))
+            grass["name"] = "grass_fur_other.sps"
+            self.assertEqual(trace(1.01), (0, False))
+
+    @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
+    def test_clear_cutout_and_foliage_paths_to_the_same_surface(self):
+        from static_geometry.raycast import Surface
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            v = np.zeros((6, 8), "<f4")
+            v[:3, :3] = [[-1, 1, -1], [1, 1, -1], [0, 1, 1]]
+            v[3:, :3] = v[:3, :3] * 2
+            v[:3, 6:8] = .25
+            v.tofile(root / "vertices.f32")
+            np.arange(6, dtype="<i4").tofile(root / "faces.i32")
+            (root / "alpha.u8").write_bytes(bytes([0, 255, 255, 255]))
+            mask = dict(width=2, height=2, path="alpha.u8")
+            camera = dict(K=[[1, 0, .5], [0, 1, .5], [0, 0, 1]], rotation=[0, 0, 0])
+            for shader in ("cutout.sps", "trees_normal.sps"):
+                front = dict(name=shader, bucket=3, alpha=mask)
+                wall = dict(name="wall", bucket=0, alpha=None)
+                groups = [dict(triangles=1, material=m) for m in (front, wall)]
+                info = dict(radius=45, groups=groups, center=[0, 0, 0])
+                survey = SimpleNamespace(folder=root, groups=groups, scene=info)
+                plain, _ = project(Surface(survey), camera, 1)
+                self.assertEqual(plain["group_id"].item(), 1)
+                self.assertEqual(plain["through_mask"].item(), shader.startswith("trees_"))
+                self.assertFalse(plain["near_instance"].item())
+                info["grassBatches"] = [dict(min=[0, 2, 0], max=[1, 3, 1],
+                                            instances=base64.b64encode(bytes(16)).decode())]
+                nearby, _ = project(Surface(survey), camera, 1)
+                self.assertTrue(nearby["near_instance"].item())
+                np.testing.assert_array_equal(nearby["range_m"], plain["range_m"])
+
+    @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
+    def test_standalone_cloth_and_banners_are_two_sided_without_duplicate_faces(self):
         from static_geometry.glb import GLB
         from static_geometry.raycast import Surface
 
@@ -79,19 +176,22 @@ class GeometryTargetTest(unittest.TestCase):
             np.arange(6, dtype="<i4").tofile(root / "faces.i32")
             material = dict(name="cloth_normal_spec.sps", bucket=0, maps={}, samplers={}, alpha=None)
             frame = dict(asset="panel.yft", triangles=1, renderMask=255, material=material)
-            groups = [frame, dict(frame, cloth=True)]
-            survey = SimpleNamespace(folder=root, groups=groups, scene=dict(radius=45, groups=groups))
-            surface = Surface(survey, visible=True, two_sided=True)
-            distance, ids, _ = surface.reference_hits(np.zeros((1, 3)), np.array([[0., 1., 0.]]))
-            self.assertAlmostEqual(distance[0], 2., places=5)
-            self.assertEqual(ids[0], 1)
-            solid, ignore = surfaces(survey, .1875)
-            np.testing.assert_array_equal(solid.groups, [0, 1])
-            self.assertEqual(len(ignore.faces), 0)
-            out = GLB([0, 0, 0])
-            for i, group in enumerate(groups):
-                idx = out.material(survey, group, None, False, i)
-                self.assertEqual(out.doc["materials"][idx].get("doubleSided", False), i == 1)
+            banner = dict(frame, asset="ch1_07_banner_20_s.yft", cloth=False)
+            pole = dict(frame, asset="ch1_07_banner_pole_03.ydr")
+            rigid = dict(banner, material=dict(material, name="normal.sps"))
+            for groups in ([frame, dict(frame, cloth=True)], [pole, banner], [rigid, banner]):
+                survey = SimpleNamespace(folder=root, groups=groups, scene=dict(radius=45, groups=groups))
+                surface = Surface(survey, visible=True, two_sided=True)
+                distance, ids, _ = surface.reference_hits(np.zeros((1, 3)), np.array([[0., 1., 0.]]))
+                self.assertAlmostEqual(distance[0], 2., places=5)
+                self.assertEqual(ids[0], 1)
+                solid, ignore = surfaces(survey, .1875)
+                np.testing.assert_array_equal(solid.groups, [0, 1])
+                self.assertEqual(len(ignore.faces), 0)
+                out = GLB([0, 0, 0])
+                for i, group in enumerate(groups):
+                    idx = out.material(survey, group, None, False, i)
+                    self.assertEqual(out.doc["materials"][idx].get("doubleSided", False), i == 1)
 
     @unittest.skipUnless(importlib.util.find_spec("embreex"), "Install static_geometry/requirements.txt")
     def test_proxy_layers_do_not_occlude_real_emissive_geometry(self):
@@ -99,7 +199,8 @@ class GeometryTargetTest(unittest.TestCase):
 
         assets = ["DT1_02_RFL_PROXY.YDR", "dt1_14_dt1_emissive_dt1_14a.ydr",
                   "dt1_14_dt1_emissive_dt1_14b.ydr", "dt1_14_dt1_emissive_dt1_14c.ydr",
-                  "id1_26_emissive.ydr", "id1_26_emissive_sign.ydr", "other_rfl_proxy.ydr"]
+                  "id1_26_emissive.ydr", "hw1_08_emissive_e.ydr",
+                  "id1_26_emissive_sign.ydr", "other_rfl_proxy.ydr", "hw1_08_emissive_w.ydr"]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             groups = []
@@ -114,13 +215,13 @@ class GeometryTargetTest(unittest.TestCase):
             np.arange(3 * len(groups), dtype="<i4").tofile(root / "faces.i32")
             survey = SimpleNamespace(folder=root, groups=groups, scene=dict(radius=45, groups=groups))
             solid, ignore = surfaces(survey, .1875)
-            np.testing.assert_array_equal(solid.groups, [5, 6])
+            np.testing.assert_array_equal(solid.groups, [6, 7, 8])
             self.assertEqual(len(ignore.faces), 0)
             for visible in (True, False):
                 surface = Surface(survey, visible=visible)
                 depth, ids, _ = surface.reference_hits(np.zeros((1, 3)), np.array([[0., 1., 0.]]))
-                self.assertAlmostEqual(depth[0], 6., places=5)
-                self.assertEqual(ids[0], 5)
+                self.assertAlmostEqual(depth[0], 7., places=5)
+                self.assertEqual(ids[0], 6)
 
     def test_rigid_tangent_before_nonuniform_entity_scale(self):
         matrix = [[0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 1, 0], [5, 6, 7, 1]]
@@ -200,7 +301,10 @@ class GeometryTargetTest(unittest.TestCase):
             surface = Surface(survey)
             o, d = np.zeros((1, 3)), np.array([[0., 1., 0.]])
             self.assertAlmostEqual(surface.reference_hits(o, d)[0][0], 2, places=5)
-            self.assertAlmostEqual(surface.reference_hits(o, d, fence_footprint=1.)[0][0], 4, places=5)
+            crossed = np.zeros(1, bool)
+            distance, _, _ = surface.reference_hits(o, d, fence_footprint=1., through_mask=crossed)
+            self.assertAlmostEqual(distance[0], 4, places=5)
+            self.assertTrue(crossed[0])
             mat["samplers"]["DiffuseSampler"] = "other"
             self.assertAlmostEqual(surface.reference_hits(o, d, fence_footprint=1.)[0][0], 2, places=5)
 
@@ -218,5 +322,12 @@ class GeometryTargetTest(unittest.TestCase):
         self.assertFalse(masks["geometry_confident"][1, 3])
         self.assertTrue(masks["geometry_confident"][1, 4])
         self.assertFalse(masks["depth_match"][1, 5:7].any())
+        for key in ("through_mask", "near_instance"):
+            flagged = np.zeros_like(measured, bool)
+            flagged[1, 4] = True
+            updated = confidence(dict(data, **{key: flagged}), measured,
+                                 [dict(material=dict(bucket=i)) for i in (0, 3)], 45, .09375)
+            np.testing.assert_array_equal(updated["depth_match"], masks["depth_match"])
+            self.assertFalse(updated["geometry_confident"][1, 4])
         camera = dict(views=[dict(camera=dict(K=np.diag([512, 512, 1])))] * 6)
         self.assertEqual(fence_pixel(camera), 1 / 512)

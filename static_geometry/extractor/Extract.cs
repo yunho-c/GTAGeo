@@ -399,6 +399,39 @@ class Extract
         }
     }
 
+    // Procedural placements have their own bounds. Many of these maps have no
+    // AllEntities at all. Preserve the packed records, never invent a solid mesh.
+    void Grass(List<object> batches, YmapFile map, string name, Vector3 center, float radius)
+    {
+        if (map.GrassInstanceBatches == null) return;
+        for (int i = 0; i < map.GrassInstanceBatches.Length; i++)
+        {
+            var b = map.GrassInstanceBatches[i];
+            if (Vector3.Distance(center, Vector3.Clamp(center, b.AABBMin, b.AABBMax)) > radius) continue;
+            var step = (b.AABBMax - b.AABBMin) / 65536f;
+            using var bytes = new MemoryStream();
+            using var output = new BinaryWriter(bytes);
+            foreach (var p in b.Instances)
+            {
+                if (Vector3.Distance(center, b.AABBMin + step * p.Position.XYZ()) > radius) continue;
+                output.Write(p.Position.u0); output.Write(p.Position.u1); output.Write(p.Position.u2);
+                output.Write(p.NormalX); output.Write(p.NormalY);
+                output.Write(p.Color.b0); output.Write(p.Color.b1); output.Write(p.Color.b2);
+                output.Write(p.Scale); output.Write(p.Ao);
+                output.Write(p.Pad.b0); output.Write(p.Pad.b1); output.Write(p.Pad.b2);
+            }
+            if (bytes.Length == 0) continue;
+            var def = b.Batch;
+            uint hash = def.archetypeName;
+            string asset = models.GetValueOrDefault(hash)?.NameLower;
+            batches.Add(new { map = name, batch = i, hash, asset, min = Components(b.AABBMin),
+                max = Components(b.AABBMax), scaleRange = Components(def.ScaleRange),
+                orientToTerrain = def.OrientToTerrain, lodDist = def.lodDist,
+                lodFadeStartDist = def.LodFadeStartDist, lodInstFadeRange = def.LodInstFadeRange,
+                instances = bytes.ToArray() });
+        }
+    }
+
     void Survey(string folder, float radius, double[] xyz, string capture = null)
     {
         if (xyz == null || xyz.Length != 3 || xyz.Any(x => !float.IsFinite((float)x)))
@@ -409,6 +442,7 @@ class Extract
         if (rich) Directory.CreateDirectory(Path.Combine(root, "textures"));
         channels.Clear();
         var groups = new List<object>();
+        var grassBatches = rich ? new List<object>() : null;
         var counts = new Dictionary<string, int>();
         void Count(string key) => counts[key] = counts.GetValueOrDefault(key) + 1;
         using var vertices = new BinaryWriter(File.Create(Path.Combine(folder, "vertices.f32")));
@@ -421,7 +455,19 @@ class Extract
                 Vector3.Distance(center, Vector3.Clamp(center, box.min, box.max)) > radius) continue;
             var map = RpfFile.GetFile<YmapFile>(file);
             var bounds = map.CMapData;
-            mapBounds[file] = (bounds.entitiesExtentsMin, bounds.entitiesExtentsMax);
+            var lo = bounds.entitiesExtentsMin;
+            var hi = bounds.entitiesExtentsMax;
+            if (rich && map.GrassInstanceBatches != null)
+            {
+                // Include a one-metre halo for uncertainty near the sphere boundary.
+                foreach (var b in map.GrassInstanceBatches)
+                {
+                    lo = Vector3.Min(lo, b.AABBMin - Vector3.One);
+                    hi = Vector3.Max(hi, b.AABBMax + Vector3.One);
+                }
+                Grass(grassBatches, map, file.NameLower, center, radius + 1);
+            }
+            mapBounds[file] = (lo, hi);
             if (map.AllEntities == null || Vector3.Distance(center, Vector3.Clamp(center,
                     bounds.entitiesExtentsMin, bounds.entitiesExtentsMax)) > radius) continue;
             foreach (var e in Entities(map, center, radius))
@@ -477,7 +523,7 @@ class Extract
         }
         if (groups.Count == 0) throw new InvalidDataException("No static High geometry in the selected region.");
         var scene = new { capture, center = xyz, radius,
-                          fragmentPose = fragments.Count > 0 ? "intact-bind-v1" : null, counts, groups };
+                          fragmentPose = fragments.Count > 0 ? "intact-bind-v1" : null, counts, grassBatches, groups };
         File.WriteAllText(Path.Combine(folder, "scene.json"), JsonSerializer.Serialize(scene));
         Console.WriteLine($"{folder}  {groups.Count} groups  {indices.BaseStream.Position / 12} triangles");
     }

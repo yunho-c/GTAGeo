@@ -6,10 +6,13 @@ import numpy as np
 from embreex.mesh_construction import TriangleMesh
 from embreex.rtcore_scene import EmbreeScene
 
-from .mesh import read_geometry, height_at
+from .grass import GrassMask
+from .mesh import GRASS_LAYERS, double_sided, height_at, masked, read_geometry
 
 ALPHA_CUTOFF = .5
 TREE_CUTOFF = .25
+GRASS_MAX_GAP_M = .5
+GRASS_MAX_VERTICAL_M = .05
 
 
 class Surface:
@@ -21,8 +24,7 @@ class Surface:
         normals = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
         keep = (normals * c[:, 0]).sum(axis=1) < 0
         if two_sided:
-            keep |= np.array([g.get("cloth", False) or g["material"]["name"].startswith("trees_")
-                              for g in survey.groups])[ids]
+            keep |= np.array([double_sided(g) for g in survey.groups])[ids]
         if not fragments:
             keep &= np.array([not g["asset"].endswith(".yft") for g in survey.groups])[ids]
         if not interiors:
@@ -33,6 +35,9 @@ class Surface:
             TriangleMesh(self.scene, np.ascontiguousarray(self.v[:, :3]), np.ascontiguousarray(self.faces))
         self.mask = np.array([1 + int(g["material"]["name"].startswith("trees_"))
                               if g["material"]["alpha"] else 0 for g in survey.groups])
+        self.grass = np.array([g["material"]["name"] in GRASS_LAYERS for g in survey.groups])
+        self.opaque = np.array([not masked(g) for g in survey.groups])
+        self.instances = GrassMask(survey.scene)
 
     def first(self, origins, rays):
         if not len(self.faces):
@@ -44,7 +49,7 @@ class Surface:
         return np.where(face >= 0, hit["tfar"], np.inf), face, np.column_stack((1-u-v, u, v))
 
     def trace(self, origins, rays, policy="cutout", threshold=ALPHA_CUTOFF, footprint=0., layers=32, foliage=None,
-              *, fence_footprint=0.):
+              *, fence_footprint=0., through_mask=None, skip_grass=False):
         limit = {"solid": 0, "cutout": 1, "all": 2}[policy]
         count = len(rays)
         depth = np.full(count, np.inf, np.float32)
@@ -62,7 +67,7 @@ class Surface:
             distance, face = d[valid] + offset[valid], face[valid]
             group = self.ids[face]
             masked = (self.mask[group] > 0) & (self.mask[group] <= limit)
-            skip = np.zeros(len(group), bool)
+            skip = self.grass[group] if skip_grass else np.zeros(len(group), bool)
             if masked.any():
                 weights = weights[valid]
                 for i in np.unique(group[masked]):
@@ -84,7 +89,12 @@ class Surface:
                     else:
                         alpha = height_at(tex[0], uv)
                     cutoff = foliage if self.mask[i] == 2 and foliage is not None else threshold
-                    skip[idx] = alpha < cutoff
+                    skip[idx] |= alpha < cutoff
+                    if through_mask is not None:
+                        # A transparent hole in foliage or a partially covered
+                        # texel still makes the background uncertain.
+                        uncertain = skip[idx] & ((self.mask[i] == 2) | (alpha > 0))
+                        through_mask[current[idx[uncertain]]] = True
             hits[current[~skip]] = face[~skip]
             depth[current[~skip]] = distance[~skip]
             active = current[skip]
@@ -93,13 +103,29 @@ class Surface:
             start[active] = distance[skip] + .0001
         return depth, hits, len(active)
 
-    def reference_hits(self, origins, rays, *, fence_footprint=0.):
-        """Return radial metres and scene group IDs. Zero and -1 denote a miss."""
-        depth, hit, limit = self.trace(origins, rays, "all", foliage=TREE_CUTOFF, fence_footprint=fence_footprint)
+    def reference_hits(self, origins, rays, *, fence_footprint=0., through_mask=None):
+        """Return radial metres, group IDs and overflow count. Optionally flag uncertain paths."""
+        depth, hit, limit = self.trace(origins, rays, "all", foliage=TREE_CUTOFF,
+                                       fence_footprint=fence_footprint, through_mask=through_mask)
         valid = (hit >= 0) & (depth > 0) & (depth <= self.radius)
         groups = np.full(len(hit), -1, np.int32)
         groups[valid] = self.ids[hit[valid]]
         depth[~valid] = 0
+        # Grass fur is an overlay. Keep the original hit across holes, at
+        # silhouettes or when there is no nearby opaque backing in range.
+        idx = np.flatnonzero(valid & self.grass[groups])
+        if len(idx):
+            back, face, _ = self.trace(origins[idx], rays[idx], "all", foliage=TREE_CUTOFF,
+                                       fence_footprint=fence_footprint, skip_grass=True)
+            j = np.flatnonzero((face >= 0) & (back <= self.radius))
+            gap = back[j] - depth[idx[j]]
+            support = (self.opaque[self.ids[face[j]]] & (gap > 0) & (gap <= GRASS_MAX_GAP_M)
+                       & (np.abs(gap * rays[idx[j], 2]) <= GRASS_MAX_VERTICAL_M))
+            j = j[support]
+            depth[idx[j]] = back[j]
+            groups[idx[j]] = self.ids[face[j]]
+            if through_mask is not None:
+                through_mask[idx[j]] = True
         return depth, groups, limit
 
 

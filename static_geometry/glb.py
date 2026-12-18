@@ -9,7 +9,7 @@ import numpy as np
 
 from . import terrain
 from .materials import rgba, tangents
-from .mesh import read_geometry, panel_surface
+from .mesh import double_sided, read_geometry, panel_surface
 from .raycast import ALPHA_CUTOFF, TREE_CUTOFF
 from .streams import normalize
 
@@ -156,7 +156,7 @@ class GLB:
         out = dict(name=m["name"] + " / " + m["samplers"].get("DiffuseSampler", group["asset"]),
                    pbrMetallicRoughness=pbr)
         tree = m["name"].startswith("trees_")
-        if tree or group.get("cloth"):
+        if double_sided(group):
             out["doubleSided"] = True
         if mask:
             out.update(alphaMode="MASK", alphaCutoff=TREE_CUTOFF if tree else ALPHA_CUTOFF)

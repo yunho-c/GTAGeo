@@ -4,9 +4,9 @@ Use the intact High mesh for structural surfaces. Use the alpha-aware tracer for
 
 ## Reflection and emissive surfaces
 
-The [surface reader](mesh.py) excludes five specific drawables that obstruct measured surfaces in daylight. The rule matches exact asset names and preserves other emissive geometry. It applies to live raycasts, occupancy, and newly exported meshes. Raw triangle streams retain the original group IDs and all drawables.
+The [surface reader](mesh.py) excludes six specific drawables that obstruct measured surfaces in daylight, including the window overlay `hw1_08_emissive_e.ydr`. The rule matches exact asset names and preserves other emissive geometry. It applies to live raycasts, occupancy, and newly exported meshes. Raw triangle streams retain the original group IDs and all drawables.
 
-For just the proxy filter, regenerate training targets in a new directory directly from the saved streams. Previously written PLY, GLB, cached range maps and targets still reflect their original settings. New build profiles and `targets.json` record `excluded_proxy_assets`. Include that list along with the source receipt in downstream cache keys.
+For visibility rules alone, regenerate training targets in a new directory directly from the saved streams. Previously written PLY, GLB, cached range maps and targets still reflect their original settings. New build profiles and `targets.json` record `surface_policy` and `excluded_proxy_assets`. Include both fields along with the source receipt and export settings in downstream cache keys.
 
 ## Shared props and cloth
 
@@ -14,7 +14,19 @@ Rebuild from the game archives into a fresh reference directory for these additi
 
 The reader also follows the intact fragment's cloth references, including the environment cloth list. An aliased drawable contributes only once. A group tagged `cloth: true` represents a separate cloth surface at rest. Reference rays and GLB materials see both sides. The indexed mesh and occupancy input retain one set of triangles. The ordinary frame can share the same shader while keeping its original culling rules. Cloth simulation and damage states are outside this static reference.
 
-### Zero-wind coverage check
+Resort fabric in `ch1_07_banner_<digits>_s.yft` also needs both sides. This exception only applies to `cloth_normal_spec.sps` on these assets. Their main drawable contains the fabric. Banner poles keep their ordinary winding.
+
+## Grass visibility and procedural placements
+
+Reference rays that hit `grass_fur.sps` or `grass_fur_mask.sps` make a second query through the overlay. Prefer an opaque hit in range only if it lies at most 50 cm farther along the ray and at most 5 cm away vertically. Otherwise retain the first hit. This rule uses geometry alone. The original grass triangles stay in the High mesh and the occupancy ignore mesh. For a ray through the overlay, `group_id` identifies the backing surface and `through_mask` preserves the uncertainty.
+
+Recompile the extractor and rebuild into a **fresh reference** to collect `GrassInstanceBatches`. Some YMAPs have these batches without any ordinary entities. The rich reader stores nearby placements in `scene.json` under `grassBatches`, including a 1 m margin around the survey sphere. Each batch carries its map and archetype, bounds, scale and LOD settings, and base64-encoded 16-byte records. [grass.py](grass.py) decodes their positions relative to the camera. The records include small stones and weeds as well as grasses. Their runtime orientation, alpha coverage and density are uncertain. They supply uncertainty masks only and never contribute solid triangles or depth hits.
+
+The default uncertainty region is a sphere of radius 0.5 m centred 0.25 m above each placement. This is a heuristic for low vegetation. `near_instance` tests the **predicted hit point**. For grids, expand the radius by half the cell diagonal and test cell centres. Apply this additional ignore mask only to cells without confirmed solid occupancy. Custom voxelizers should use `grass_positions.npy` alongside `ignore.ply` and the radius and offset in `targets.json`. A null `grass_instances` means the source reader did not survey placements. A zero means the survey found none in range.
+
+## Zero-wind coverage checks
+
+### Shared props and standalone cloth
 
 This comparison used 36 daylight training cameras, every fourth row and column, calibrated 4× MSAA rays and a 45 m range limit. Both sides used the same proxy exclusions and fence filtering. The baseline used the intact fragment atlas before shared props and cloth. Misses count as failures.
 
@@ -28,6 +40,21 @@ This comparison used 36 daylight training cameras, every fourth row and column, 
 Of 10,911,425 eligible rays, 35,045 gained a match and 1,358 lost one at 9.375 cm. At 5 cm, pooled agreement rose from 96.81% to 97.12%. The per-scene unknown archetype counts summed to 809 before and zero after. These samples do not establish map-wide coverage or test-set performance.
 
 The nine diagnostic stations were 32, 216, 288, 1650, 1773–1775, 1809 and 2803. The other scenes were 64, 72, 80, 150, 450, 864, 1050, 1350, 1950, 2054, 2208, 2250, 2336, 2464 and 2550. The separate sample used every 200th station from 101 through 2501, omitting 701 in the excluded RGB batch.
+
+### Follow-up visibility check
+
+The baseline was `ce74312` with shared props, standalone cloth and five proxy exclusions. The comparison used the same zero-wind daylight training rays and fence filtering. The new rules were fixed before evaluating the 24 additional stations. Their IDs were 76, 228, 380, 532, 808, 842, 989, 1141, 1293, 1445, 1597, 1749, 1902, 2053, 2205, 2357, 2509, 2661, 2814, 2968, 3118, 3270, 3422 and 3574.
+
+An off-edge sample lies more than three full-resolution pixels from a measured jump over 0.5 m or a missing return, with longitude wrapped. All scores include misses. No uncertainty mask changes the scoring denominator.
+
+| Cameras | Off-edge rays | Failures at 5 cm before → after | Failures at 9.375 cm before → after |
+|---|---:|---:|---:|
+| Original 36 | 9,801,514 | 48,120 → 24,009 | 25,138 → 17,692 |
+| Additional 24 | 6,971,695 | 28,928 → 26,681 | 14,715 → 14,595 |
+
+Across all 60 scenes, off-edge agreement at 5 cm rose from 99.541% to 99.698%. Grass recovered 25,475 matches and lost 275. Windows recovered 628 and banners recovered 530, both with zero off-edge losses. At 9.375 cm the grass rule lost 339 matches, concentrated at stations 288, 450 and 501. Including edges, 5 cm agreement rose from 97.497% to 97.723% over 18,423,749 rays. The added sample tested the grass correction. Only the original sample exercised the window and banner exceptions.
+
+The 60 surveys recorded 58,505 procedural placements across 27 cameras, including repeated observations. Among off-edge baseline rays with a late or absent hit and no raw triangle within 9.375 cm in 3D, 1,674 of 4,846 measured endpoints fell inside the uncertainty regions. The comparison group had 24,538 of 3,068,397 matched grass or terrain endpoints inside. This association supports the mask. It does not establish the shape of individual plants. Other residual patches include a utility pole at 808, an industrial yard at 1902 and a doorway at 2053. These are training diagnostics, with no estimate of map-wide or test performance.
 
 ## Screen RGB first
 
@@ -77,13 +104,14 @@ Supply the desired cell width in metres. The sample origins place 12 m crops aro
 |---|---|
 | `solid.ply` | Opaque surfaces and the portions of fence masks certified opaque at the requested subdivision scale. XYZ is local to the station in GTA axes. |
 | `ignore.ply` | Exclude intersected cells from occupancy loss. This includes uncertain mask boundaries, canopy cards, grass and unsupported cutouts. |
-| `grid.npz` | Optional 64³ boolean `occupied` and `ignore` arrays, indexed XYZ from the local lower corner. Ignore takes precedence. Unmarked cells still need visibility evidence before free-space supervision. |
-| `visibility.npz` | Alpha-aware `range_m`, `group_id`, `valid_ray` and `capture_scale`, plus `eligible`, `depth_match`, `near_edge`, `masked_hit` and `geometry_confident`. |
+| `grass_positions.npy` | Local XYZ placement anchors when the source surveyed procedural batches. |
+| `grid.npz` | Optional 64³ boolean `occupied` and `ignore` arrays, indexed XYZ from the local lower corner. `ignore` includes `instance_ignore`. Unmarked cells still need visibility evidence before free-space supervision. |
+| `visibility.npz` | Alpha-aware `range_m`, `group_id`, `valid_ray` and `capture_scale`, plus `eligible`, `depth_match`, `near_edge`, `masked_hit`, `through_mask`, `near_instance` and `geometry_confident`. |
 | `targets.json` | Scene and input fingerprints, settings, overflow count and mask totals. |
 
 Fence subdivision classifies the wrapped texel neighbourhood of each triangle using the 0.5 alpha cutoff. Clear pieces disappear. Mixed pieces subdivide until the resolution or triangle budget is reached. Remaining uncertainty belongs to the ignore mask. Fine strands below cell resolution can therefore be unknown. The visibility pass instead samples through holes. For the calibrated chain-link material it estimates texture mip level from the depth camera's focal length and projected triangle footprint. The regular reference raycaster retains its original defaults.
 
-The default confidence mask requires a valid capture, a positive hit within 9.375 cm of the corrected range, an unmasked surface and no depth edge. The edge rule flags missing neighbours or a jump above 0.5 m in a 3×3 neighbourhood of the sampled grid. Use `--stride 1` for full-resolution masks. These masks use measured depth and belong on the supervision side. Keep an independent evaluation denominator that includes misses and disagreements.
+The default confidence mask requires a valid capture, a positive hit within 9.375 cm of the corrected range, an unmasked surface and no depth edge. `through_mask` flags passage through foliage, partially covered cutout texels or a corrected grass layer. Both `through_mask` and `near_instance` exclude otherwise matching hits from `geometry_confident`. The edge rule flags missing neighbours or a jump above 0.5 m in a 3×3 neighbourhood of the sampled grid. Use `--stride 1` for full-resolution masks. These masks use measured depth and belong on the supervision side. Keep an independent evaluation denominator that includes misses and disagreements.
 
 ## Pilot evidence
 

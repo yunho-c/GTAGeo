@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Visible High geometry, indexed PLY export and optional planar mask tracing."""
+import re
+
 import numpy as np
 
 
@@ -10,8 +12,31 @@ PROXY_ASSETS = frozenset({
     "dt1_14_dt1_emissive_dt1_14a.ydr",
     "dt1_14_dt1_emissive_dt1_14b.ydr",
     "dt1_14_dt1_emissive_dt1_14c.ydr",
+    "hw1_08_emissive_e.ydr",
     "id1_26_emissive.ydr",
 })
+
+# Cached projections, GLBs and derived targets depend on the visibility rules
+# as well as the extractor and proxy list.
+SURFACE_POLICY = "grass-support-banner-v1"
+GRASS_LAYERS = frozenset({"grass_fur.sps", "grass_fur_mask.sps"})
+
+
+def masked(group):
+    """Carrier surfaces cannot establish solid occupancy on their own."""
+    m = group["material"]
+    name = m.get("name", "")
+    return bool(m.get("alpha") or m["bucket"] == 3 or name in GRASS_LAYERS or "cutout" in name)
+
+
+def double_sided(group):
+    shader = group["material"]["name"]
+    asset = group.get("asset", "").lower()
+    # The resort's fabric is in the primary drawable. Leave poles and ordinary
+    # rigid fragments using the same shader under the usual culling rules.
+    return (group.get("cloth", False) or shader.startswith("trees_")
+            or (shader == "cloth_normal_spec.sps"
+                and re.fullmatch(r"ch1_07_banner_[0-9]+_s\.yft", asset) is not None))
 
 
 def _surface_group(group, visible):

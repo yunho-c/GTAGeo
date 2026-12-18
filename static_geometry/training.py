@@ -11,9 +11,10 @@ import numpy as np
 
 from scripts import atlas_media, static_rgb
 from .cameras import project, read_range
+from .grass import OFFSET_Z_M, RADIUS_M
 from .inputs import atlas_source
-from .mesh import PROXY_ASSETS, write_ply
-from .occupancy import masked, rasterize, surfaces
+from .mesh import PROXY_ASSETS, SURFACE_POLICY, masked, write_ply
+from .occupancy import rasterize, surfaces
 from .reference import Reference, check_file, verify_scene
 
 
@@ -27,6 +28,7 @@ def confidence(projection, measured, groups, radius, tolerance):
     hit = (group >= 0) & (depth > 0)
     match = eligible & hit & (np.abs(depth - target) <= tolerance)
     carrier = hit & np.array([masked(g) for g in groups])[group]
+    uncertain = carrier | projection.get("through_mask", False) | projection.get("near_instance", False)
     # Wrap longitude, but do not join the top and bottom poles. A missing
     # neighbour or a 0.5 m jump in a 3x3 footprint makes the depth edge uncertain.
     padded = np.pad(np.where(eligible, target, 0), ((0, 0), (1, 1)), mode="wrap")
@@ -34,7 +36,7 @@ def confidence(projection, measured, groups, radius, tolerance):
     far = cv2.dilate(padded, None)[:, 1:-1]
     edge = (near <= 0) | (far - near > .5)
     return dict(eligible=eligible, depth_match=match, masked_hit=carrier, near_edge=edge,
-                geometry_confident=match & ~edge & ~carrier)
+                geometry_confident=match & ~edge & ~uncertain)
 
 
 def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_origin=None):
@@ -58,18 +60,30 @@ def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_ori
     solid, unknown = surfaces(scene, cell_m)
     write_ply(output / "solid.ply", *solid)
     write_ply(output / "ignore.ply", *unknown)
+    instances = scene.surface.instances
+    if instances.available:
+        np.save(output / "grass_positions.npy", instances.anchors)
+    counts = {k: int(v.sum()) for k, v in quality.items()}
+    for key in ("through_mask", "near_instance"):
+        counts[key] = int(projection[key].sum())
     info = dict(scene=view.entry["scene"], capture_sha256=source.fingerprint, key=source.key,
                 source_receipt=view.reference.index["scenes"][view.entry["scene"]]["receipt"],
-                excluded_proxy_assets=sorted(PROXY_ASSETS),
+                surface_policy=SURFACE_POLICY, excluded_proxy_assets=sorted(PROXY_ASSETS),
+                grass_instances=len(instances.anchors) if instances.available else None,
+                instance_radius_m=RADIUS_M, instance_offset_z_m=OFFSET_Z_M,
                 stride=stride, tolerance_m=tolerance, cell_m=cell_m, layer_limit=overflow,
-                solid_triangles=len(solid.faces), ignore_triangles=len(unknown.faces),
-                counts={k: int(v.sum()) for k, v in quality.items()})
+                solid_triangles=len(solid.faces), ignore_triangles=len(unknown.faces), counts=counts)
     if grid_origin is not None:
         ignore = rasterize(unknown, grid_origin, cell_m)
         occupied = rasterize(solid, grid_origin, cell_m) & ~ignore
+        # Procedural placements can explain returns in otherwise empty cells.
+        # Their approximate neighbourhood must not erase confirmed solid ground.
+        instance_ignore = instances.grid(grid_origin, cell_m, ignore.shape) & ~occupied
+        ignore |= instance_ignore
         np.savez_compressed(output / "grid.npz", occupied=occupied, ignore=ignore,
-                            origin=grid_origin, cell_m=cell_m)
-        info.update(grid_origin=list(grid_origin), occupied=int(occupied.sum()), ignore=int(ignore.sum()))
+                            instance_ignore=instance_ignore, origin=grid_origin, cell_m=cell_m)
+        info.update(grid_origin=list(grid_origin), occupied=int(occupied.sum()), ignore=int(ignore.sum()),
+                    instance_ignore=int(instance_ignore.sum()))
     (output / "targets.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     return info
 
