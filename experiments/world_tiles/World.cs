@@ -15,7 +15,10 @@ using Lod = CodeWalker.GameFiles.rage__eLodType;
 
 partial class Extract
 {
-    const string Format = "gtageo-world-tiles-v1";
+    const string Format = "gtageo-world-tiles-v2";
+    const int PreviewHour = 11;
+    const string Policy = "hourly-visibility-tunnel-v2";
+    static readonly string[] Proxies = {"dt1_02_rfl_proxy.ydr", "sm_20_tun1_reflect.ydr"};
     static readonly JsonSerializerOptions Schema = new() { IncludeFields = true };
     static void Save(string path, object data)
     {
@@ -91,12 +94,15 @@ partial class Extract
     class Asset
     {
         public string name;
+        public uint? timeFlags;
+        public bool supplemental;
         public Bounds box;
         public int[] lod;
         public List<Part> groups = new();
     }
     class Part
     {
+        public bool cloth;
         public long offset;
         public int vertices, indices, mask;
         public ushort stride, shader;
@@ -174,12 +180,21 @@ partial class Extract
 
     Asset Pack(Archetype type, Stream output, string masks)
     {
-        var model = Model(type, out var source);
-        var lod = model?.DrawableModels;
-        if (lod?.High == null) return null;
-        var asset = new Asset {name=source.NameLower, box=Bounds.From(type), lod=new[] {
-            Triangles(lod.High), Triangles(lod.Med), Triangles(lod.Low), Triangles(lod.VLow)}};
-        foreach (var part in lod.High)
+        var models = Drawables(type, out var source);
+        if (!models.Any(p => p.Model.DrawableModels?.High != null)) return null;
+        var asset = new Asset {name=source.NameLower, box=Bounds.From(type), lod=new int[4],
+            timeFlags=type is TimeArchetype timed ? timed.TimeFlags : null,
+            supplemental=supplementalTypes.Contains(type.Hash)};
+        foreach (var (drawable, _) in models)
+        {
+            var lod = drawable.DrawableModels;
+            asset.lod[0] += Triangles(lod?.High);
+            asset.lod[1] += Triangles(lod?.Med);
+            asset.lod[2] += Triangles(lod?.Low);
+            asset.lod[3] += Triangles(lod?.VLow);
+        }
+        foreach (var (model, cloth) in models)
+        foreach (var part in model.DrawableModels?.High ?? Array.Empty<DrawableModel>())
         {
             if (!RestPose(model, part, out var rest, out var pose)) continue;
             foreach (var g in part.Geometries)
@@ -191,7 +206,7 @@ partial class Extract
                     throw new InvalidDataException($"Invalid geometry in {source.NameLower}");
                 asset.groups.Add(new Part {offset=output.Position, vertices=v.VertexCount, indices=ix.Length,
                     stride=v.Info.Stride, flags=v.Info.Flags, components=v.Info.Count, types=(ulong)v.Info.Types,
-                    shader=g.ShaderID, bones=g.BoneIds, mask=part.RenderMask, pose=pose,
+                    shader=g.ShaderID, bones=g.BoneIds, mask=part.RenderMask, pose=pose, cloth=cloth,
                     rest=rest.IsIdentity ? null : rest.ToArray(),
                     material=JsonSerializer.SerializeToElement(Material(masks, g.Shader, model, type))});
                 output.Write(v.VertexBytes, 0, checked(v.VertexStride * v.VertexCount));
@@ -199,6 +214,50 @@ partial class Extract
             }
         }
         return asset;
+    }
+
+    static bool Visible(Asset asset, Part part, int hour)
+    {
+        int bucket = part.material.GetProperty("bucket").GetInt32();
+        string shader = part.material.GetProperty("name").GetString();
+        return (part.mask & 1) != 0 && (bucket == 0 || bucket == 3) &&
+            !shader.Contains("shadow_proxy") && shader != "cable.sps" &&
+            !Proxies.Contains(asset.name) && (!asset.timeFlags.HasValue || (asset.timeFlags.Value & (1u << hour)) != 0);
+    }
+
+    // Keep packed procedural records separate from renderable geometry. Preserve
+    // the direct reader's map and batch order, even for maps without entities.
+    class GrassBlock
+    {
+        public long offset;
+        public int length;
+        public Dictionary<string,JsonElement> meta;
+        [JsonIgnore] public Vector3 lower, upper;
+        public Vector3 Bound(string key) => new Vector3(meta[key].Deserialize<float[]>());
+    }
+
+    void PackGrass(YmapFile map, string name, List<GrassBlock> blocks, Stream output,
+                   Dictionary<(int,int),List<int>> cells, int width)
+    {
+        if (map.GrassInstanceBatches == null) return;
+        var rows = new List<object>();
+        Grass(rows, map, name, Vector3.Zero, float.MaxValue);
+        foreach (var row in rows)
+        {
+            var block = new GrassBlock {meta=JsonSerializer.SerializeToElement(row).EnumerateObject()
+                .ToDictionary(k => k.Name, k => k.Value)};
+            // Include the uncertainty halo even when a camera disc is tangent to a tile edge.
+            if (!Overlap(cells,width,block.Bound("min")-Vector3.One,block.Bound("max")+Vector3.One).Any()) continue;
+            var data = block.meta["instances"].GetBytesFromBase64();
+            if (data.Length % 16 != 0) throw new InvalidDataException("Invalid grass record");
+            block.meta.Remove("instances");
+            // Deep copy just the metadata. JsonElement retains its entire source document.
+            block.meta = JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(JsonSerializer.Serialize(block.meta));
+            block.offset = output.Position;
+            block.length = data.Length;
+            output.Write(data);
+            blocks.Add(block);
+        }
     }
 
     static Vector3 Center(double[] xyz)
@@ -218,10 +277,13 @@ partial class Extract
         string masks = Directory.CreateDirectory(Path.Combine(root, "masks")).FullName;
         string tiles = Directory.CreateDirectory(Path.Combine(root, "tiles")).FullName;
         using var output = new FileStream(Path.Combine(root, "assets.bin"), FileMode.CreateNew);
+        using var packedGrass = new FileStream(Path.Combine(root, "grass.bin"), FileMode.CreateNew);
+        var blocks = new List<GrassBlock>();
         var missing = new HashSet<uint>();
         foreach (var file in maps)
         {
             var map = RpfFile.GetFile<YmapFile>(file);
+            PackGrass(map, file.NameLower, blocks, packedGrass, cells, width);
             var b = map.CMapData;
             if (map.AllEntities == null || !Overlap(cells,width,b.entitiesExtentsMin,b.entitiesExtentsMax).Any())
                 continue;
@@ -243,7 +305,12 @@ partial class Extract
                 if (!world.assets.ContainsKey(key))
                 {
                     var asset = Pack(type, output, masks);
-                    if (asset == null || asset.groups.Count == 0) { missing.Add(key); continue; }
+                    if (asset == null || asset.groups.Count == 0)
+                    {
+                        loaded.Remove(type.Hash);
+                        missing.Add(key);
+                        continue;
+                    }
                     world.assets.Add(key, asset);
                     // All instances of this type now share the serialized asset.
                     loaded.Remove(type.Hash);
@@ -261,6 +328,10 @@ partial class Extract
         }
         if (world.placements.Count == 0) throw new InvalidDataException("No High geometry in requested tiles");
         output.Flush();
+        packedGrass.Flush();
+        Save(Path.Combine(root,"grass.json"), blocks);
+        Save(Path.Combine(root,"policy.json"), new {surface_policy=Policy, preview_hour=PreviewHour,
+            excluded_proxy_assets=Proxies, time_flags_source="embedded", format=Format});
         foreach (var ((x,y), list) in cells) Save(Path.Combine(tiles, $"{x}_{y}.json"), list);
         Save(Path.Combine(root,"world.json"), world);
         Console.WriteLine($"{world.tiles.Count} tiles, {world.placements.Count} placements, {world.assets.Count} assets");
@@ -273,6 +344,8 @@ partial class Extract
         readonly Stream pack;
         readonly Dictionary<string, int[]> cells = new();
         readonly HashSet<string> textures = new();
+        List<GrassBlock> grass;
+        Stream packedGrass;
         public Reader(string path)
         {
             this.path = path;
@@ -280,7 +353,42 @@ partial class Extract
             if (world.format != Format) throw new InvalidDataException("Unknown tile version");
             pack = File.OpenRead(Path.Combine(path,"assets.bin"));
         }
-        public void Dispose() => pack.Dispose();
+        public void Dispose() { pack.Dispose(); packedGrass?.Dispose(); }
+
+        List<object> GrassAt(double[] xyz, float radius)
+        {
+            var center = Center(xyz);
+            var result = new List<object>();
+            if (grass == null)
+            {
+                grass = Read<List<GrassBlock>>(Path.Combine(path,"grass.json"));
+                foreach (var b in grass) { b.lower=b.Bound("min"); b.upper=b.Bound("max"); }
+            }
+            packedGrass ??= File.OpenRead(Path.Combine(path,"grass.bin"));
+            foreach (var block in grass)
+            {
+                var lo=block.lower; var hi=block.upper;
+                if (Vector3.Distance(center, Vector3.Clamp(center,lo,hi)) > radius) continue;
+                var step=(hi-lo)/65536f;
+                var data=new byte[block.length];
+                packedGrass.Position=block.offset;
+                packedGrass.ReadExactly(data);
+                int size=0;
+                for (int i=0;i<data.Length;i+=16)
+                {
+                    var p=new Vector3(BitConverter.ToUInt16(data,i),BitConverter.ToUInt16(data,i+2),
+                                      BitConverter.ToUInt16(data,i+4));
+                    if (Vector3.Distance(center, lo + step * p) > radius) continue;
+                    Array.Copy(data,i,data,size,16);
+                    size+=16;
+                }
+                if (size==0) continue;
+                var row = block.meta.ToDictionary(k=>k.Key,k=>(object)k.Value);
+                row.Add("instances", data.AsSpan(0,size).ToArray());
+                result.Add(row);
+            }
+            return result;
+        }
 
         IEnumerable<(Placement, Asset, YmapEntityDef)> Select(double[] xyz, float radius)
         {
@@ -323,7 +431,7 @@ partial class Extract
                     var rest = part.rest == null ? Matrix.Identity : new Matrix(part.rest);
                     var usable = Geometry(vertices, indices, e, xyz, g, rest);
                     groups.Add(new {map=world.maps[p.map].name, p.entity, p.interior, asset=asset.name, p.hash,
-                        p.level, lodTriangles=asset.lod, usable, stream, renderMask=part.mask,
+                        part.cloth, asset.timeFlags, p.level, lodTriangles=asset.lod, usable, stream, renderMask=part.mask,
                         triangles=part.indices/3, part.material});
                     foreach (var map in part.material.GetProperty("maps").EnumerateObject())
                     {
@@ -346,12 +454,13 @@ partial class Extract
             }
             if (groups.Count == 0) throw new InvalidDataException("Empty survey");
             Save(Path.Combine(folder,"scene.json"), new {capture=(string)null, center=xyz, radius,
-                fragmentPose="intact-bind-v1", counts=new {tileGroups=groups.Count}, groups});
+                fragmentPose="intact-bind-v1", counts=new {tileGroups=groups.Count},
+                grassBatches=GrassAt(xyz,radius+1), groups});
         }
 
         // Same visible buckets, whole-triangle AABB test and compact vertex order as mesh.py.
         // Use the original local float arithmetic, subtracting the double camera centre first.
-        public void Ply(string file, double[] xyz, float radius)
+        public void Ply(string file, double[] xyz, float radius, int hour)
         {
             var vertices = new List<Vector3>();
             using var bytes = new MemoryStream();
@@ -364,11 +473,7 @@ partial class Extract
                 foreach (var part in asset.groups)
                 {
                     ++group;
-                    if ((part.mask & 1) == 0) continue;
-                    int bucket = part.material.GetProperty("bucket").GetInt32();
-                    var shader = part.material.GetProperty("name").GetString();
-                    if ((bucket != 0 && bucket != 3) || shader.Contains("shadow_proxy") || shader=="cable.sps")
-                        continue;
+                    if (!Visible(asset,part,hour)) continue;
                     var src = part.Local(pack);
                     var ix = part.geometry.IndexBuffer.Indices;
                     var v = new Vector3[src.Length];
@@ -417,8 +522,8 @@ partial class Extract
 
     public static void RunTiles(string[] args)
     {
-        if (args.Length != 7 && args.Length != 5)
-            throw new ArgumentException("build OUT JOBS RADIUS WIDTH GAME SHADERS | replay/ply OUT JOBS RADIUS WORLD");
+        if (args.Length != 7 && args.Length != 5 && !(args.Length==6 && args[0]=="ply"))
+            throw new ArgumentException("build OUT JOBS RADIUS WIDTH GAME SHADERS | replay/ply OUT JOBS RADIUS WORLD [HOUR]");
         string folder = args[1];
         if (Directory.Exists(folder) || File.Exists(folder)) throw new IOException("Choose a new output directory");
         var jobs = Read<Dictionary<string,double[]>>(args[2]);
@@ -430,14 +535,16 @@ partial class Extract
             var extractor = new Extract(args[5],args[6],folder,true,true,true,new HashSet<string>());
             extractor.Tile(jobs.Values, int.Parse(args[4]), radius);
         }
-        else if ((args[0] == "replay" || args[0] == "ply") && args.Length == 5)
+        else if ((args[0] == "replay" || args[0] == "ply") && args.Length <= 6)
         {
+            int hour=args.Length==6 ? int.Parse(args[5]) : PreviewHour;
+            if (hour<0 || hour>23) throw new ArgumentOutOfRangeException("hour");
             using var reader = new Reader(args[4]);
             bool rich = args[0] == "replay";
             Directory.CreateDirectory(rich ? Path.Combine(folder,"textures") : folder);
             foreach (var pair in jobs)
                 if (rich) reader.Replay(Path.Combine(folder,"scenes",pair.Key),pair.Value,radius);
-                else reader.Ply(Path.Combine(folder,pair.Key+".ply"),pair.Value,radius);
+                else reader.Ply(Path.Combine(folder,pair.Key+".ply"),pair.Value,radius,hour);
         }
         else throw new ArgumentException("Unknown tile operation");
     }

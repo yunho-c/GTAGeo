@@ -10,14 +10,94 @@ import unittest
 
 import numpy as np
 
+from scripts.run_mesh_atlas import table
 from static_geometry.__main__ import runtime
+from static_geometry.reference import checksum
 from .benchmark import cells
 from .landmass import HEIGHTMAP, PLACEMENTS, grid, verify_and_seal
 from .land_coverage import probes, sample_heights, tile_rows
 from .land_report import asset_hashes, check_extent
+from .report_v2 import check_previous_sites, primary
+from .query import TileReader
+from .validate_v2 import accept_checkpoint, checkpoint, compare_rich
 
 
 class LandmassTests(unittest.TestCase):
+    def test_off_route_checks_track_moved_probes_and_require_consistent_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, new = Path(tmp)/"old", Path(tmp)/"new"
+            old.mkdir()
+            new.mkdir()
+            table(old/"off-route.csv", [dict(scene=i, direct_sha256="v1") for i in range(48)])
+            former = dict(reports={"off-route.csv":checksum(old/"off-route.csv")})
+            table(new/"off-route.csv", [dict(scene=i, direct_sha256="v2") for i in range(5,53)])
+            repeats = [dict(scene=i, v1_sha256="v1", v2_direct_sha256="v2", v2_tile_sha256="v2",
+                            changed=True, exact=True) for i in range(48)]
+            table(new/"previous-sites.csv",repeats)
+            self.assertEqual(check_previous_sites(new,old,former),dict(exact=48,changed=48,distinct_sites=53))
+            repeats[-1].update(v2_direct_sha256="different",v2_tile_sha256="different")
+            table(new/"previous-sites.csv",repeats)
+            with self.assertRaisesRegex(ValueError, "site comparison"):
+                check_previous_sites(new,old,former)
+
+    def test_hour_requires_v2_and_valid_hour(self):
+        reader = TileReader.__new__(TileReader)
+        reader.game = Path.cwd() / "world"
+        reader.receipt = {"profile":{}}
+        with self.assertRaisesRegex(ValueError, "v2"):
+            reader.ply(Path.cwd(), [[0.,0.,0.]], hour=3)
+        reader.receipt["profile"]["format"] = "gtageo-world-tiles-v2"
+        for hour in (-1, 24, 3.5, False):
+            with self.assertRaisesRegex(ValueError, "hour"):
+                reader.ply(Path.cwd(), [[0.,0.,0.]], hour=hour)
+
+    def test_rich_check_includes_grass_and_source_streams(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = (Path(tmp)/k for k in ("direct","replay"))
+            header = dict(center=[1,2,3], radius=45, fragmentPose="intact-bind-v1", counts={},
+                          groups=[dict(timeFlags=8, cloth=True)], grassBatches=[])
+            for folder in a, b:
+                folder.mkdir()
+                (folder/"scene.json").write_text(json.dumps(header))
+                (folder/"source.bin").write_bytes(b"abc")
+            self.assertEqual(compare_rich(a,b,"test")["timed_groups"],1)
+            (b/"source.bin").write_bytes(b"xyz")
+            with self.assertRaises(ValueError):
+                compare_rich(a,b,"test")
+            (b/"scene.json").write_text(json.dumps(dict(header, grassBatches=[{}])))
+            with self.assertRaisesRegex(ValueError, "grassBatches"):
+                compare_rich(a,b,"test")
+
+    def test_v2_primary_comparison_preserves_original_parts_across_added_cloth(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            group = dict(offset=0, stride=4, vertices=1, indices=0, material=dict(name="fabric"))
+            def write(groups, data):
+                asset = dict(name="test.yft", groups=groups)
+                (path/"world.json").write_text(json.dumps(dict(assets={1:asset}), separators=(",",":")))
+                (path/"assets.bin").write_bytes(data)
+                return primary(path)
+            before = write([group], b"body")
+            mixed = [dict(group, cloth=True), dict(group,offset=4,cloth=False)]
+            self.assertEqual(before, write(mixed, b"morebody"))
+            self.assertNotEqual(before, write(mixed, b"morelost"))
+            with self.assertRaisesRegex(ValueError, "Truncated"):
+                write(mixed,b"more")
+
+    def test_v2_checkpoint_binds_order_source_and_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"batch.json"
+            data = [dict(scene="one"),dict(scene="two")]
+            checkpoint(path,"profile",data)
+            self.assertEqual(accept_checkpoint(path,"profile",["one","two"]),data)
+            with self.assertRaisesRegex(ValueError,"Checkpoint"):
+                accept_checkpoint(path,"changed",["one","two"])
+            with self.assertRaisesRegex(ValueError,"Checkpoint"):
+                accept_checkpoint(path,"profile",["two","one"])
+            path.write_text(path.read_text().replace("one","three"))
+            with self.assertRaisesRegex(ValueError,"Checkpoint"):
+                accept_checkpoint(path,"profile",["three","two"])
+
     def test_hashes_ignore_offsets_and_detect_byte_and_material_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             world = Path(tmp)

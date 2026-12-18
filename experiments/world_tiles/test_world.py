@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Synthetic tile and instancing checks. No GTA installation or live collection required."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ from static_geometry.__main__ import runtime
 from static_geometry.inputs import digest
 from static_geometry.mesh import read_geometry, write_ply
 from .benchmark import cells
+from .build_reader import V1_WORLD
 
 
 class CoverageTests(unittest.TestCase):
@@ -32,6 +34,8 @@ class ReaderTests(unittest.TestCase):
         self.world = self.root / "world"
         (self.world / "tiles").mkdir(parents=True)
         self.tool = os.environ["GTAGEO_TILE_TOOL"]
+        reader = Path(self.tool).with_name("reader.json")
+        self.v2 = not reader.exists() or json.loads(reader.read_bytes())["World.cs"] != V1_WORLD
         self.key = digest([0., 0., 0.])[:32]
 
     def fixture(self):
@@ -51,7 +55,8 @@ class ReaderTests(unittest.TestCase):
         groups = [dict(part, mask=0), dict(part, rest=matrix, pose=dict(kind="rigid",matrix=matrix)),
                   dict(part,offset=42)]
         asset = dict(name="test.yft", box=box, lod=[3,0,0,0], groups=groups)
-        meta = dict(format="gtageo-world-tiles-v1", width=128, tiles=tiles, assets={1:asset},
+        version = "gtageo-world-tiles-v2" if self.v2 else "gtageo-world-tiles-v1"
+        meta = dict(format=version, width=128, tiles=tiles, assets={1:asset},
                     maps=[dict(name="test.ymap", min=[-200]*3, max=[200]*3)], placements=placements)
         (self.world / "world.json").write_text(json.dumps(meta))
         # The final face of the second placement is just beyond 45 m. Float32 length
@@ -59,6 +64,8 @@ class ReaderTests(unittest.TestCase):
         data = struct.pack("<9f3H", -1,0,0, 1,0,0, 0,1,0, 2,0,1)
         data += struct.pack("<9f3H", 43,.001,0, 44,.001,0, 43,1,0, 0,1,2)
         (self.world / "assets.bin").write_bytes(data)
+        (self.world / "grass.json").write_text("[]")
+        (self.world / "grass.bin").write_bytes(b"")
         for cell in tiles:
             (self.world / "tiles" / (cell+".json")).write_text("[2,1,0]")
         (self.root / "jobs.json").write_text(json.dumps({self.key:[0,0,0]}))
@@ -89,6 +96,41 @@ class ReaderTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing coverage", result.stderr)
         self.assertFalse((self.root / "ply" / (self.key+".ply")).exists())
+
+    def test_embedded_visibility_cloth_and_grass_halo(self):
+        if not self.v2:
+            self.skipTest("v2 reader required")
+        self.fixture()
+        path = self.world / "world.json"
+        meta = json.loads(path.read_bytes())
+        asset = meta["assets"]["1"]
+        asset["groups"][1]["cloth"] = True
+        meta["assets"]["2"] = dict(asset, timeFlags=8)
+        meta["assets"]["3"] = dict(asset, name="sm_20_tun1_reflect.ydr")
+        meta["placements"][1]["hash"] = 2
+        meta["placements"][2] = dict(meta["placements"][0],hash=3)
+        path.write_text(json.dumps(meta))
+        # 45.5 m falls within the uncertainty halo, 46.5 m does not.
+        packed = b"".join(struct.pack("<3H10B",x,0,0,*range(10)) for x in (46592,47616))
+        block = dict(offset=0, length=len(packed), meta=dict(min=[0,0,0],max=[64,64,64],map="a",batch=2))
+        (self.world / "grass.json").write_text(json.dumps([block]))
+        (self.world / "grass.bin").write_bytes(packed)
+        result = self.invoke("replay")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        folder = self.root / "replay/scenes" / self.key
+        scene = json.loads((folder / "scene.json").read_bytes())
+        self.assertTrue(scene["groups"][1]["cloth"])
+        self.assertIsNone(scene["groups"][1]["timeFlags"])
+        self.assertEqual(scene["groups"][4]["timeFlags"], 8)
+        self.assertEqual(base64.b64decode(scene["grassBatches"][0]["instances"]), packed[:16])
+        for hour, expected in [(11,[1,2]), (3,[1,2,4])]:
+            out = self.root / str(hour)
+            subprocess.run([runtime(), self.tool, "ply", out, self.root/"jobs.json","45",self.world,str(hour)],
+                           check=True)
+            v, f, g = read_geometry(folder, scene, visible=True, hour=hour)
+            np.testing.assert_array_equal(g, expected)
+            write_ply(self.root/"expected.ply", v, f, g)
+            self.assertEqual((out/(self.key+".ply")).read_bytes(), (self.root/"expected.ply").read_bytes())
 
 
 if __name__ == "__main__":

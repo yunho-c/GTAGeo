@@ -1,8 +1,8 @@
 # Instanced High geometry tiles
 
-This prototype builds a spatial index from the Legacy game archives and reconstructs station meshes offline. It uses the repaired reader's model resolution, rest poses, material selection and vertex transforms. The production collector, its DLL, and the two station archives remain independent.
+This tool builds a spatial index from the Legacy game archives and reconstructs meshes offline. Use the [v2 landmass](LANDMASS_V2.md) for the shared x64c props, fragment cloth, procedural placement metadata and hourly visibility. Each published store includes the matching reader. The production collector and its installed DLL remain independent.
 
-See the [O16W pilot measurements](BENCHMARK.md) for paired timings, the [station atlas](ATLAS.md) for the 657 surveyed tiles and the [full landmass guide](LANDMASS.md) for the 7,800-tile base map and its validation.
+See the [O16W pilot measurements](BENCHMARK.md) for paired timings, the [station atlas](ATLAS.md) for the 657 surveyed tiles and the [v1 landmass](LANDMASS.md) for the original 7,800-tile base map and its validation.
 
 ## Layout and query semantics
 
@@ -15,13 +15,15 @@ A build takes a set of seed centres and covers the union of the **128 m grid squ
 | `tiles/x_y.json` | Ordered placement IDs whose transformed bounding boxes overlap this cell |
 | `textures/*.dds` | Content-addressed texture files shared across placements |
 | `masks/*.u8` | Reusable alpha and height channels |
+| `grass.json`, `grass.bin` | v2 procedural batch metadata and original packed records |
+| `policy.json` | v2 preview hour, surface policy, time-flag source and excluded proxy assets |
 | `receipt.json` | Build profile, reader hash and file checksums written by the benchmark |
 
 A query requires every cell touched by the requested disc. It merges references in source order, runs the original map, interior and oriented object bounds checks, and transforms the intact mesh relative to the double-precision camera centre. Each placement appears once even when a building spans several cells. PLY export applies the original visibility filters, whole-triangle radius rule and compact vertex ordering. The final distance check uses double precision to match NumPy's promoted bounding-box calculation.
 
 The fast path emits visible High PLYs with group IDs. The rich path restores source attributes, UVs, normals, materials, masks, indices and per-group transforms for GTAGeo's reference builder. Its diagnostic counts describe the replay. Use the [training exporter](../../static_geometry/TRAINING.md) for alpha-aware supervision. The plain High PLY still contains cutout carrier triangles.
 
-The comparison target is the repaired atlas built at `0913ecc`. The direct PLY path uses that version's visibility rules. Later Python changes to suppress particular proxy models can affect a rich export generated with a newer checkout. Use the pinned Python modules below when comparing against the archive.
+The v1 comparison target is the repaired atlas built at `0913ecc`. The direct v1 PLY path uses that version's visibility rules. Use the pinned Python modules below when comparing rich exports with that archive. The v2 comparison uses a separate pass over the game archives with the current extractor at `296efe5`. Its fast PLY path accepts `--hour 0` through `--hour 23` and defaults to 11. Rich replays preserve all groups and schedules.
 
 ## Query a completed pilot
 
@@ -53,7 +55,8 @@ $controller = Join-Path $env:LOCALAPPDATA "GTAGeo"
 $worker = "$controller\meshes-20261217-repaired\worker"
 $dependencies = "$worker\data\static-tools"
 $game = "${env:ProgramFiles(x86)}\Steam\steamapps\common\Grand Theft Auto V"
-& $python -B -m experiments.world_tiles.build_reader "$pilot\new-reader"
+$legacySource = "$controller\world-landmass-20261217-repaired\source\Extract.cs"
+& $python -B -m experiments.world_tiles.build_reader "$pilot\new-reader" --source $legacySource
 $env:GTAGEO_TILE_TOOL = "$pilot\new-reader\TileTool.dll"
 & $python -B -m unittest experiments.world_tiles.test_world
 $common = @("--game", $game, "--archive", "$base\meshes-20261217-repaired", "--reader", "$dependencies\MeshDetail.dll", "--tool", $env:GTAGEO_TILE_TOOL, "--controllers", $controller)

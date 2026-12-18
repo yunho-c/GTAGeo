@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Xml.Linq;
 using CodeWalker.GameFiles;
 using SharpDX;
@@ -22,12 +24,28 @@ partial class Extract
     {
         var counts = new Dictionary<uint,int>();
         var unknown = new Dictionary<uint,int>();
-        int invalid = 0, candidates = 0;
+        int invalid = 0, candidates = 0, supplemental = 0, grassBatches = 0;
+        long instances = 0;
+        var grassMin = new Vector3(float.MaxValue);
+        var grassMax = new Vector3(float.MinValue);
+        using var fingerprint = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
         foreach (var entry in maps)
         {
             var map = RpfFile.GetFile<YmapFile>(entry);
+            var grass = new List<object>();
+            Grass(grass, map, entry.NameLower, Vector3.Zero, float.MaxValue);
+            foreach (var row in grass) fingerprint.AppendData(JsonSerializer.SerializeToUtf8Bytes(row));
+            if (map.GrassInstanceBatches != null)
+                foreach (var b in map.GrassInstanceBatches)
+                {
+                    if (!b.Instances.Any()) continue;
+                    instances += b.Instances.Length;
+                    grassBatches++;
+                    grassMin = Vector3.Min(grassMin, b.AABBMin);
+                    grassMax = Vector3.Max(grassMax, b.AABBMax);
+                }
             if (map.AllEntities == null) continue;
             foreach (var e in Entities(map, Vector3.Zero, float.MaxValue))
             {
@@ -45,6 +63,7 @@ partial class Extract
                 min = Vector3.Min(min,lo);
                 max = Vector3.Max(max,hi);
                 uint key = type.Hash.Hash;
+                if (supplementalTypes.Contains(key)) supplemental++;
                 counts[key] = counts.GetValueOrDefault(key) + 1;
             }
         }
@@ -60,30 +79,21 @@ partial class Extract
             .Select(q => new[]{"minX","maxX","minY","maxY","z"}.Select(k => (float)q.Element(k).Attribute("value"))));
         File.WriteAllBytes(Path.Combine(output,"height.u8"), h.MaxHeights);
         Save(Path.Combine(output,"counts.json"), counts);
+        Save(Path.Combine(output,"schedules.json"), types.Values.OfType<TimeArchetype>()
+            .ToDictionary(t => t.Hash.Hash, t => t.TimeFlags));
+        Save(Path.Combine(output,"supplemental.json"), supplementalTypes);
         Save(Path.Combine(output,"census.json"), new {
+            grass_sha256 = Convert.ToHexString(fingerprint.GetHashAndReset()).ToLowerInvariant(),
+            supplemental, grassBatches, instances, grassMin=Components(grassMin), grassMax=Components(grassMax),
             maps = maps.Count, candidates, unknown = unknown.Values.Sum(), invalid, known = counts.Values.Sum(), types = counts.Count,
             min = Components(min), max = Components(max), height = new {
                 file = file.Path, width = h.Width, height = h.Height, min = Components(h.BBMin), max = Components(h.BBMax)
             }
         });
-        // Diagnostic only. Do not modify the pinned reader's dictionary or placement set.
-        var shared = new RpfFile(Path.Combine(game,"x64c.rpf"), "x64c.rpf");
-        shared.ScanStructure(_ => {}, error => throw new InvalidDataException(error));
-        var definitions = new Dictionary<uint,string>();
-        foreach (var entry in Entries(shared).Where(e => e.NameLower.EndsWith(".ytyp")))
-            foreach (var type in RpfFile.GetFile<YtypFile>(entry).AllArchetypes ?? Array.Empty<Archetype>())
-                definitions[type.Hash.Hash] = entry.NameLower;
         using var writer = new StreamWriter(Path.Combine(output, "definition-audit.csv"));
-        writer.WriteLine("type_hash,placements,x64c_definition");
+        writer.WriteLine("type_hash,placements");
         foreach (var p in unknown.OrderByDescending(p => p.Value))
-            writer.WriteLine($"{p.Key},{p.Value},{definitions.GetValueOrDefault(p.Key)}");
-    }
-
-    static bool Visible(Part part)
-    {
-        int bucket = part.material.GetProperty("bucket").GetInt32();
-        string name = part.material.GetProperty("name").GetString();
-        return (part.mask&1)!=0 && (bucket==0 || bucket==3) && !name.Contains("shadow_proxy") && name!="cable.sps";
+            writer.WriteLine($"{p.Key},{p.Value}");
     }
 
     // Clip the actual triangles to a closed XY rectangle, including vertical
@@ -139,7 +149,7 @@ partial class Extract
                 var asset = w.assets[p.hash];
                 var (lo,hi) = asset.box.Extents(e);
                 if (hi.X<r[0] || lo.X>r[1] || hi.Y<r[2] || lo.Y>r[3]) continue;
-                foreach (var part in asset.groups.Where(Visible))
+                foreach (var part in asset.groups.Where(part => Visible(asset,part,PreviewHour)))
                 {
                     var local=part.Local(pack);
                     var v=new Vector3[local.Length];
@@ -211,8 +221,34 @@ partial class Extract
         }
     }
 
+    static void AuditGrass(string folder, string census)
+    {
+        var reference = Read<JsonElement>(Path.Combine(census, "census.json"));
+        var blocks = Read<List<GrassBlock>>(Path.Combine(folder,"grass.json"));
+        Require(blocks.Count == reference.GetProperty("grassBatches").GetInt32(), "Grass batch count differs");
+        using var stream = File.OpenRead(Path.Combine(folder,"grass.bin"));
+        using var fingerprint = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var b in blocks)
+        {
+            Require(b.offset == stream.Position && b.length > 0 && b.length % 16 == 0, "Invalid grass block");
+            var data = new byte[b.length];
+            stream.ReadExactly(data);
+            var row = b.meta.ToDictionary(k => k.Key, k => (object)k.Value);
+            row.Add("instances",data);
+            fingerprint.AppendData(JsonSerializer.SerializeToUtf8Bytes(row));
+        }
+        Require(stream.Position == stream.Length && stream.Length == reference.GetProperty("instances").GetInt64()*16,
+                "Incorrect grass payload size");
+        var sha = Convert.ToHexString(fingerprint.GetHashAndReset()).ToLowerInvariant();
+        Require(sha == reference.GetProperty("grass_sha256").GetString(), "Grass metadata or packed records differ");
+        Console.WriteLine($"Checked {blocks.Count} batches and {stream.Length/16} procedural placements");
+    }
+
     static void Audit(string folder, string census, string output)
     {
+        AuditGrass(folder, census);
+        var supplemental = Read<HashSet<uint>>(Path.Combine(census,"supplemental.json"));
+        var schedules = Read<Dictionary<uint,uint>>(Path.Combine(census,"schedules.json"));
         var counts = Read<Dictionary<uint,int>>(Path.Combine(census,"counts.json"));
         var w = Read<World>(Path.Combine(folder,"world.json"));
         Require(w.format==Format && w.width==128, "Unexpected geometry format");
@@ -249,11 +285,19 @@ partial class Extract
         var masks=new DirectoryInfo(Path.Combine(folder,"masks")).EnumerateFiles()
             .ToDictionary(f=>f.Name,f=>f.Length);
         long faces=0, visible=0, vertices=0, parts=0;
+        int x64c=0, cloth=0, timed=0;
+        long clothFaces=0;
         using var pack=File.OpenRead(Path.Combine(folder,"assets.bin"));
         foreach (var (hash,asset) in w.assets)
         {
             var placements=instances[hash];
             Require(placements.Count==counts[hash], "Placement count differs for "+asset.name);
+            Require(supplemental.Contains(hash)==asset.supplemental, "Supplemental tag differs");
+            Require(asset.timeFlags==(schedules.TryGetValue(hash,out var flags) ? (uint?)flags : null),
+                    "Time flags differ for "+asset.name);
+            if (asset.supplemental) x64c+=placements.Count;
+            if (asset.groups.Any(p=>p.cloth)) cloth+=placements.Count;
+            if (asset.timeFlags.HasValue) timed+=placements.Count;
             counts.Remove(hash);
             foreach (var part in asset.groups)
             {
@@ -264,6 +308,7 @@ partial class Extract
                 Require(!local.Any(p=>!float.IsFinite(p.X)||!float.IsFinite(p.Y)||!float.IsFinite(p.Z)),
                         "Non-finite position");
                 parts++; vertices+=local.Length; faces+=ix.Length/3;
+                if(part.cloth) clothFaces+=(long)placements.Count*(ix.Length/3);
                 var material=part.material;
                 foreach(var sampler in material.GetProperty("maps").EnumerateObject())
                     if(sampler.Value.ValueKind!=System.Text.Json.JsonValueKind.Null)
@@ -275,7 +320,7 @@ partial class Extract
                     long pixels=m.GetProperty("width").GetInt64()*m.GetProperty("height").GetInt64();
                     Require(masks[m.GetProperty("path").GetString()]==pixels, "Invalid mask length");
                 }
-                if(Visible(part))
+                if(Visible(asset,part,PreviewHour))
                 {
                     visible+=(long)placements.Count*(ix.Length/3);
                     foreach(var t in placements) raster.Draw(local,ix,t.Entity());
@@ -288,7 +333,12 @@ partial class Extract
         using(var file = new FileStream(Path.Combine(output,"surface.f32"), FileMode.CreateNew))
             file.Write(MemoryMarshal.AsBytes(raster.z.AsSpan()));
         Save(Path.Combine(output,"membership.json"),sizes);
+        Save(Path.Combine(output,"unavailable.json"),counts);
         Save(Path.Combine(output,"structure.json"),new {
+            supplemental_placements=x64c, cloth_placements=cloth, timed_placements=timed, cloth_faces=clothFaces,
+            supplemental_assets=w.assets.Values.Count(a=>a.supplemental),
+            timed_assets=w.assets.Values.Count(a=>a.timeFlags.HasValue),
+            cloth_assets=w.assets.Values.Count(a=>a.groups.Any(p=>p.cloth)),
             maps=w.maps.Count, placements=w.placements.Count, assets=w.assets.Count,
             unavailable_types=counts.Count, unavailable_placements=counts.Values.Sum(),
             parts, vertices, faces, visible, textures=textures.Count, masks=masks.Count, tiles=cells.Count,

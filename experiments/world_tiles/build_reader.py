@@ -12,13 +12,17 @@ from static_geometry.reference import checksum
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "static_geometry" / "extractor"
+V1_SOURCE = "e542d9de65fa2d2d07a56fc9305070d542f13a6c7822924d54726eee098ec993"
+V1_REVISION = "0f3969f0193e121fd0c892dfb77a77ee928d7b2b"
+V1_WORLD = "dcc1705b696fc252367ef204ff5ff9570d4f06a650d40ce0847649b313e8963b"
 
 
-def build(output, *, csc=None, dependencies=None, source=SOURCE / "Extract.cs", checker=False):
+def build(output, *, csc=None, dependencies=None, source=SOURCE / "Extract.cs", checker=False,
+          station_checker=False):
     output = output.resolve()
     code = source.read_text(encoding="utf-8-sig")
-    entry = "LandCheck" if checker else "TileTool"
-    sources = [HERE / "World.cs"]
+    entry = "StationCheck" if station_checker else "LandCheck" if checker else "TileTool"
+    sources = [HERE / ("StationCheck.cs" if station_checker else "World.cs")]
     if checker:
         sources.append(HERE / "LandCheck.cs")
     if code.count("class Extract\n{") != 1:
@@ -26,6 +30,15 @@ def build(output, *, csc=None, dependencies=None, source=SOURCE / "Extract.cs", 
     output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=output) as temp:
         folder = Path(temp)
+        if checksum(source) == V1_SOURCE:
+            if station_checker:
+                raise ValueError("StationCheck requires the v2 extractor")
+            # The original receipt and legacy build both pin the exact v1 source.
+            for addition in sources:
+                data = subprocess.check_output(["git", "show", f"{V1_REVISION}:experiments/world_tiles/{addition.name}"],
+                                               cwd=HERE)
+                (folder / addition.name).write_bytes(data)
+            sources = [folder / p.name for p in sources]
         partial = folder / "Extract.cs"
         partial.write_text(code.replace("class Extract\n{", "partial class Extract\n{"), encoding="utf8")
         if csc:
@@ -50,14 +63,15 @@ def build(output, *, csc=None, dependencies=None, source=SOURCE / "Extract.cs", 
                             f"/out:{output / entry}.dll", partial, *sources], check=True)
         else:
             for addition in sources:
-                shutil.copy2(addition, folder)
+                if addition.parent != folder:
+                    shutil.copy2(addition, folder)
             project = folder / f"{entry}.csproj"
             shutil.copy2(SOURCE / "MeshDetail.csproj", project)
             subprocess.run([runtime(), "build", project, "-c", "Release", "-o", output,
                             f"-p:StartupObject={entry}"], check=True)
-    provenance = {p.name: checksum(p) for p in
-                  [source, *sources, output / f"{entry}.dll", output / "CodeWalker.Core.dll"]}
-    manifest = "checker.json" if checker else "reader.json"
+        provenance = {p.name: checksum(p) for p in
+                      [source, *sources, output / f"{entry}.dll", output / "CodeWalker.Core.dll"]}
+    manifest = "checker.json" if checker or station_checker else "reader.json"
     (output / manifest).write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf8")
 
 
@@ -67,8 +81,11 @@ if __name__ == "__main__":
     parser.add_argument("--csc", type=Path, help="Optional Visual Studio Roslyn csc.exe on runtime-only machines")
     parser.add_argument("--dependencies", type=Path, help="MeshDetail directory for --csc")
     parser.add_argument("--source", type=Path, default=SOURCE / "Extract.cs", help="Pinned Extract.cs")
-    parser.add_argument("--checker", action="store_true", help="Build the landmass audit utility")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--checker", action="store_true", help="Build the landmass audit utility")
+    mode.add_argument("--station-checker", action="store_true", help="Build the independent archive geometry check")
     args = parser.parse_args()
     if bool(args.csc) != bool(args.dependencies):
         parser.error("Supply both --csc and --dependencies or neither")
-    build(args.output, csc=args.csc, dependencies=args.dependencies, source=args.source, checker=args.checker)
+    build(args.output, csc=args.csc, dependencies=args.dependencies, source=args.source,
+          checker=args.checker, station_checker=args.station_checker)

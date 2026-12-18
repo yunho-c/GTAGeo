@@ -28,6 +28,13 @@ class SyntheticTiles:
 
 
 class ComparisonTest(unittest.TestCase):
+    def test_status_reader_temporarily_blocks_atomic_publish(self):
+        with patch.object(atlas, "publish", side_effect=[PermissionError(), None]) as write, \
+                patch.object(atlas.time, "sleep") as sleep:
+            atlas.publish_progress(self.out/"status.json", {"state":"checking"})
+            self.assertEqual(write.call_count, 2)
+            sleep.assert_called_once()
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Query the pilot world offline. No game installation or capture process required."""
+"""Query a pinned tile store offline. No game installation or capture process required."""
 import argparse
 import json
 import os
@@ -37,18 +37,25 @@ class TileReader:
                 raise ValueError("Invalid tile receipt path")
             check_file(path, expected)
 
-    def _query(self, mode, output, jobs, radius):
+    def _query(self, mode, output, jobs, radius, hour=None):
         if output.resolve().is_relative_to(self.game):
             raise ValueError("Choose an output outside the tile store")
+        extra = []
+        if hour is not None:
+            if self.receipt["profile"].get("format") != "gtageo-world-tiles-v2":
+                raise ValueError("An explicit PLY hour requires a v2 tile store")
+            if type(hour) is not int or not 0 <= hour < 24:
+                raise ValueError("Expected an integer hour from 0 through 23")
+            extra.append(str(hour))
         with tempfile.TemporaryDirectory() as temp:
             plan = Path(temp) / "jobs.json"
             write_json(plan, jobs)
-            subprocess.run([runtime(), self.tool, mode, output, plan, str(radius), self.game], check=True)
+            subprocess.run([runtime(), self.tool, mode, output, plan, str(radius), self.game, *extra], check=True)
 
-    def ply(self, output, centers, radius=45.):
+    def ply(self, output, centers, radius=45., *, hour=None):
         coords = [center(list(p)) for p in centers]
         jobs = {digest(xyz)[:32]: xyz for xyz in coords}
-        self._query("ply", Path(output), jobs, radius)
+        self._query("ply", Path(output), jobs, radius, hour)
         return [Path(output) / (key + ".ply") for key in jobs]
 
     def extract(self, stage, centers, radius):
@@ -64,19 +71,24 @@ def main():
     parser.add_argument("--tool", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--radius", type=float, default=45.)
+    parser.add_argument("--hour", type=int, choices=range(24), help="v2 High PLY hour, default 11")
     parser.add_argument("--verify", action="store_true", help="Rehash the full world before querying")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--xyz", type=float, nargs=3, action="append", help="One High PLY per distinct camera centre")
     mode.add_argument("--captures", type=Path, nargs="+", help="Build a regular rich reference for camera records")
     args = parser.parse_args()
+    if args.hour is not None and not args.xyz:
+        parser.error("Use --hour with --xyz. Capture records supply their own hours.")
     if os.name == "nt":
         from scripts.run_mesh_atlas import pin_worker
         pin_worker()
     reader = TileReader(args.world, args.tool)
+    if os.name == "nt" and reader.receipt["profile"].get("format") == "gtageo-world-tiles-v2":
+        os.environ["DOTNET_GCHeapHardLimit"] = "80000000"
     if args.verify:
         reader.verify()
     if args.xyz:
-        for path in reader.ply(args.output, args.xyz, args.radius):
+        for path in reader.ply(args.output, args.xyz, args.radius, hour=args.hour):
             print(path)
     else:
         sources = collect(args.captures, None)

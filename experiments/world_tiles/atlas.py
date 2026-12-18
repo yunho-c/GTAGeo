@@ -15,6 +15,7 @@ from static_geometry.__main__ import runtime, shader_table
 from static_geometry.inputs import center, digest
 from static_geometry.reference import Reference, check_file, checksum
 from .benchmark import RADIUS, WIDTH, cells, read, seal, volume
+from .build_reader import V1_WORLD
 from .query import TileReader
 
 
@@ -50,13 +51,26 @@ def check_profile(root, game, tool, profile):
         raise ValueError("Expected the 0913ecc reference and its matching tiled reader")
     check_file(tool, reader["TileTool.dll"])
     check_file(tool.with_name("CodeWalker.Core.dll"), source["codewalker"])
-    check_file(Path(__file__).with_name("World.cs"), reader["World.cs"])
+    if reader["World.cs"] != V1_WORLD:
+        raise ValueError("The repaired reference needs the pinned v1 reader")
     check_file(shader_table(), source["shaders"])
     for name, expected in source["legacy_inventory"].items():
         info = (game / name).stat()
         if [info.st_size, info.st_mtime_ns] != expected:
             raise ValueError(f"Game archive changed at {name}")
     return reader
+
+
+def publish_progress(path, data):
+    """A Windows status reader can temporarily prevent the atomic rename."""
+    for attempt in range(21):
+        try:
+            publish(path, data)
+            return
+        except PermissionError:
+            if attempt == 20:
+                raise
+            time.sleep(.1)
 
 
 def ready(args, state, **progress):
@@ -69,8 +83,8 @@ def ready(args, state, **progress):
             if not args.archive.parent.samefile(base) or not args.output.parent.samefile(base):
                 raise ValueError("Expected the O16W atlas directories on the verified volume")
             reason = guard(base, args.output, args.controllers / STATIC)
-        publish(args.output / "status.json", dict(state=reason or state, updated=now(),
-                                                 pid=os.getpid(), **progress))
+        publish_progress(args.output / "status.json", dict(state=reason or state, updated=now(),
+                                                          pid=os.getpid(), **progress))
         if not reason:
             return
         if reason == "stopped":

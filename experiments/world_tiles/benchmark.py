@@ -90,7 +90,8 @@ def volume(root):
     for file in root.rglob("*"):
         if file.is_file():
             name = file.name
-            key = ("textures" if file.suffix == ".dds" else "masks" if file.suffix == ".u8" else
+            key = ("grass" if name == "grass.bin" else
+                   "textures" if file.suffix == ".dds" else "masks" if file.suffix == ".u8" else
                    "ply" if file.suffix == ".ply" else "geometry" if name in
                    ("vertices.f32", "faces.i32", "source.bin", "assets.bin") else "metadata")
             sizes[key] = sizes.get(key, 0) + file.stat().st_size

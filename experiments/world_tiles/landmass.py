@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build a full Legacy base-map store with the repaired station atlas's pinned reader."""
+"""Build the full Legacy grid with a pinned station or current shared-library reader."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from itertools import batched
@@ -12,9 +12,10 @@ import time
 
 from scripts.run_mesh_atlas import pin_worker, now, publish
 from static_geometry.__main__ import runtime, shader_table
+from static_geometry.build import Extractor
 from static_geometry.inputs import digest
 from static_geometry.reference import Reference, check_file, checksum
-from .atlas import check_profile, ready, stations, validate_stations
+from .atlas import check_profile, publish_progress, ready, stations, validate_stations
 from .benchmark import RADIUS, WIDTH, read
 from .query import TileReader
 
@@ -76,10 +77,30 @@ def verify_and_seal(world, profile, tool, status):
     return len(files)
 
 
+def current_profile(args):
+    from static_geometry.inputs import DEFAULT_HOUR
+    from static_geometry.mesh import PROXY_ASSETS, SURFACE_POLICY
+    reader = read(args.tool.with_name("reader.json"))
+    direct = Extractor(runtime(), args.direct, args.game, shader_table())
+    source = direct.provenance()
+    if "x64c.rpf" not in source["legacy_inventory"] or reader["CodeWalker.Core.dll"] != source["codewalker"]:
+        raise ValueError("Expected the shared-library extractor and matching dependencies")
+    check_file(args.tool, reader["TileTool.dll"])
+    check_file(args.tool.with_name("CodeWalker.Core.dll"), source["codewalker"])
+    check_file(Path(__file__).with_name("World.cs"), reader["World.cs"])
+    check_file(Path(__file__).parents[2] / "static_geometry/extractor/Extract.cs", reader["Extract.cs"])
+    return dict(extractor=source, radius_m=RADIUS, glb=False, trace_fences=True, ranges=False, stride=1,
+                surface_policy=SURFACE_POLICY, excluded_proxy_assets=sorted(PROXY_ASSETS),
+                preview_hour=DEFAULT_HOUR, time_flags_source="embedded", format="gtageo-world-tiles-v2"), reader
+
+
 def build(args):
     root, out = args.archive, args.output
-    profile = Reference(root).index["profile"]
-    tool = check_profile(root, args.game, args.tool, profile)
+    if args.direct:
+        profile, tool = current_profile(args)
+    else:
+        profile = Reference(root).index["profile"]
+        tool = check_profile(root, args.game, args.tool, profile)
     catalog = read(root / "coverage.json")
     if not (root / "geometry-complete.json").is_file() or catalog["centres"] != 4256:
         raise ValueError("Expected a verified station reference")
@@ -112,7 +133,11 @@ def build(args):
                                     text=True, stdout=subprocess.PIPE, check=True)
             seconds = time.perf_counter() - start
             print(now(), result.stdout.strip(), round(seconds, 2), "s", flush=True)
-            check_profile(root, args.game, args.tool, profile)
+            if args.direct:
+                if current_profile(args) != (profile, tool):
+                    raise ValueError("Source profile changed during extraction")
+            else:
+                check_profile(root, args.game, args.tool, profile)
             publish(out / "extraction.json", dict(seconds=seconds, inventory=result.stdout.strip()))
         source = stage
     else:
@@ -122,9 +147,16 @@ def build(args):
     for name in ("assets.bin", "world.json"):
         if (source / name).stat().st_size <= 0:
             raise ValueError(f"Empty {name}")
+    if args.direct:
+        policy = read(source / "policy.json")
+        if policy != {k: profile[k] for k in ("surface_policy", "excluded_proxy_assets", "preview_hour",
+                                              "time_flags_source", "format")}:
+            raise ValueError("Tile visibility policy differs from the current reader")
+        if not (source / "grass.json").is_file() or (source / "grass.bin").stat().st_size <= 0:
+            raise ValueError("Missing procedural placement data")
 
     def report(state, **fields):
-        publish(out / "status.json", dict(state=state, updated=now(), pid=os.getpid(), **fields))
+        publish_progress(out / "status.json", dict(state=state, updated=now(), pid=os.getpid(), **fields))
 
     start = time.perf_counter()
     count = verify_and_seal(source, profile, args.tool, report)
@@ -162,6 +194,7 @@ def compare_stations(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--direct", type=Path, help="Matching MeshDetail.dll for a new v2 build")
     parser.add_argument("--compare", action="store_true", help="Replay the station PLYs from the verified store")
     parser.add_argument("--batch-size", type=int, default=96)
     for name in ("archive", "output", "game", "tool", "controllers"):
@@ -171,7 +204,7 @@ if __name__ == "__main__":
         parser.error("Use a fresh output outside the reference and game")
     if os.name == "nt":
         pin_worker()
-        os.environ["DOTNET_GCHeapHardLimit"] = "70000000"
+        os.environ["DOTNET_GCHeapHardLimit"] = "80000000" if args.direct else "70000000"
     if args.compare:
         compare_stations(args)
     else:
