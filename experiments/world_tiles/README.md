@@ -2,7 +2,7 @@
 
 This prototype builds a spatial index from the Legacy game archives and reconstructs station meshes offline. It uses the repaired reader's model resolution, rest poses, material selection and vertex transforms. The production collector, its DLL, and the two station archives remain independent.
 
-See the [O16W pilot measurements](BENCHMARK.md) for the paired timings and the [full atlas procedure](ATLAS.md) for checks across all 4,256 stations.
+See the [O16W pilot measurements](BENCHMARK.md) for paired timings, the [station atlas](ATLAS.md) for the 657 surveyed tiles and the [full landmass guide](LANDMASS.md) for the 7,800-tile base map and its validation.
 
 ## Layout and query semantics
 
@@ -78,4 +78,4 @@ The separate coverage pass checks all other training cameras whose complete disc
 
 ## Scope
 
-The placement table and asset descriptors load together. Vertex buffers are read on demand and retained for the query process. The full atlas procedure limits each replay process to a batch of stations and checkpoints results between batches. The store covers the station footprints plus other objects in the same squares. Expanding beyond that footprint or changing the source requires a fresh build. Geometry agreement measures fidelity to the selected archive. It does not establish agreement with measured camera depth or subsequent training quality.
+The placement table and asset descriptors load together. Vertex buffers are read on demand and retained for the query process. The full atlas procedure limits each replay process to a batch of stations and checkpoints results between batches. Each store covers its own grid. Expanding beyond that footprint or changing the source requires a fresh build. Geometry agreement measures fidelity to the selected archive. Camera-depth accuracy and subsequent training quality require separate evaluation.

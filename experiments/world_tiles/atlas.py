@@ -175,6 +175,22 @@ def run(args):
     elif read(out / "centers.json") != jobs:
         raise ValueError("Saved station centre list differs from the reference")
     reader, count = build_world(args, jobs, profile)
+    stats = validate_stations(args, reader, rows, jobs, plan, coverage)
+    summary = dict(**stats, tiles=count, radius_m=RADIUS, width_m=WIDTH,
+                   finished=now(), **read(out / "timings.json"))
+    publish(out / "summary.json", summary)
+    print(summary, flush=True)
+    if stats["mismatches"]:
+        publish(out / "status.json", dict(state="mismatches", compared=len(rows),
+                                         mismatches=stats["mismatches"], updated=now()))
+        raise ValueError("Inspect mismatches in agreement.csv")
+    publish(out / "complete.json", dict(verified=now(), summary_sha256=checksum(out / "summary.json")))
+    publish(out / "status.json", dict(state="complete", compared=len(rows), updated=now()))
+
+
+def validate_stations(args, reader, rows, jobs, plan, coverage):
+    """Run the same checkpointed, two-sided PLY checks on either tile footprint."""
+    out, root = args.output, args.archive
     batches = out / "batches"
     batches.mkdir(exist_ok=True)
     results, query_seconds = [], 0.
@@ -202,17 +218,8 @@ def run(args):
         query_seconds += record["seconds"]
     table(out / "agreement.csv", results)
     stats = summarize(results, coverage, volume(out / "world"))
-    summary = dict(**stats, tiles=count, radius_m=RADIUS, width_m=WIDTH, query_seconds=query_seconds,
-                   world_receipt=reader.manifest, agreement_sha256=checksum(out / "agreement.csv"),
-                   plan_sha256=checksum(out / "plan.json"), finished=now(), **read(out / "timings.json"))
-    publish(out / "summary.json", summary)
-    print(summary, flush=True)
-    if stats["mismatches"]:
-        publish(out / "status.json", dict(state="mismatches", compared=len(results),
-                                         mismatches=stats["mismatches"], updated=now()))
-        raise ValueError("Inspect mismatches in agreement.csv")
-    publish(out / "complete.json", dict(verified=now(), summary_sha256=checksum(out / "summary.json")))
-    publish(out / "status.json", dict(state="complete", compared=len(results), updated=now()))
+    return dict(**stats, query_seconds=query_seconds, world_receipt=reader.manifest,
+                agreement_sha256=checksum(out / "agreement.csv"), plan_sha256=checksum(out / "plan.json"))
 
 
 if __name__ == "__main__":
