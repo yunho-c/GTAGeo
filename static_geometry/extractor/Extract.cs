@@ -52,19 +52,46 @@ class Extract
     readonly Dictionary<uint, List<uint>> highTextures = new();
     readonly Dictionary<uint, (DrawableBase Model, bool Cloth)[]> loaded = new();
     readonly HashSet<uint> supplementalTypes = new();
+    readonly Dictionary<uint, CCompositeEntityType> composites = new();
     readonly bool rich;
     readonly bool interiors;
     readonly string root;
     readonly HashSet<string> references;
 
     static void IndexTypes(RpfEntry entry, bool supplemental, Dictionary<uint, Archetype> table,
-                           HashSet<uint> added = null)
+                           HashSet<uint> added = null, Dictionary<uint, CCompositeEntityType> composites = null)
     {
         var file = RpfFile.GetFile<YtypFile>(entry);
         foreach (var type in file.AllArchetypes ?? Array.Empty<Archetype>())
         {
             if (!supplemental) table[type.Hash] = type;
             else if (table.TryAdd(type.Hash, type)) added?.Add(type.Hash);
+        }
+        if (supplemental || composites == null) return;
+        foreach (var c in file.CompositeEntityTypes ?? Array.Empty<CCompositeEntityType>())
+            composites[JenkHash.GenHash(c.Name.ToString().ToLowerInvariant())] = c;
+    }
+
+    // Resolve the authored intact model after indexing all libraries. Keep the
+    // placement hash for group IDs and use the start model's bounds and textures.
+    // Map-based composites already have independent world-space YMAP placements.
+    void ResolveCompositeModels()
+    {
+        foreach (var (key, c) in composites)
+        {
+            var name = c.StartModel.ToString().ToLowerInvariant();
+            if (types.ContainsKey(key) || name.Length == 0 || c.StartImapFile.Hash != 0) continue;
+            uint start = JenkHash.GenHash(name);
+            if (!types.TryGetValue(start, out var model) || model.GetType() != typeof(Archetype)) continue;
+            var def = model.BaseArchetypeDef;
+            if (def.assetName.Hash != start || !models.TryGetValue(start, out var source) ||
+                source.GetShortNameLower() != name) continue;
+            def.name = key;
+            var alias = new Archetype();
+            alias.Init(model.Ytyp, ref def);
+            // CodeWalker initializes Hash from the asset name when present.
+            alias.Hash = key;
+            types.Add(key, alias);
         }
     }
 
@@ -109,10 +136,11 @@ class Extract
                     }
                     break;
                 case ".ytyp":
-                    IndexTypes(e, supplemental, types, supplementalTypes);
+                    IndexTypes(e, supplemental, types, supplementalTypes, composites);
                     break;
             }
         }
+        ResolveCompositeModels();
     }
 
     (DrawableBase Model, bool Cloth)[] Drawables(Archetype type, out RpfEntry source)
@@ -273,6 +301,34 @@ class Extract
         return new { name, bucket = shader.RenderBucket, samplers, parameters, height, alpha, vectors, maps };
     }
 
+    // Standalone skinned props use byte weights and a per-geometry bone palette.
+    // Mixed rigid/animated models need a separate pose decision.
+    static bool ValidPropSkin(DrawableGeometry g)
+    {
+        var v = g.VertexData;
+        const int weights = (int)VertexSemantics.BlendWeights, indices = (int)VertexSemantics.BlendIndices;
+        const int mask = (1 << weights) | (1 << indices);
+        if (g.BoneIds == null || g.BoneIds.Length == 0 || v?.VertexBytes == null ||
+            (v.Info.Flags & mask) != mask || v.Info.GetComponentType(weights) != VertexComponentType.Colour ||
+            v.Info.GetComponentType(indices) != VertexComponentType.Colour ||
+            v.VertexStride != v.Info.Stride || (long)v.VertexStride * v.VertexCount > v.VertexBytes.Length)
+            return false;
+        int w = v.Info.GetComponentOffset(weights), b = v.Info.GetComponentOffset(indices);
+        if (w < 0 || b < 0 || Math.Max(w,b) + 4 > v.VertexStride) return false;
+        for (int i = 0; i < v.VertexCount; i++, w += v.VertexStride, b += v.VertexStride)
+        {
+            int total = 0;
+            for (int j = 0; j < 4; j++)
+            {
+                int weight = v.VertexBytes[w+j];
+                if (weight != 0 && v.VertexBytes[b+j] >= g.BoneIds.Length) return false;
+                total += weight;
+            }
+            if (total != 255) return false;
+        }
+        return true;
+    }
+
     // Only the intact drawable belongs here. Physics children and damage variants
     // can contain copies of the same triangles in a different coordinate frame.
     static bool RestPose(DrawableBase model, DrawableModel part, out Matrix rest, out object pose)
@@ -280,7 +336,9 @@ class Extract
         rest = Matrix.Identity;
         pose = null;
         if (part.HasSkin == 0 && part.BoneIndex == 0) return true;
-        if (!(model is FragDrawable)) return false;
+        if (model is not FragDrawable && (model is not Drawable || part.HasSkin == 0 ||
+            model.DrawableModels.High.Any(p => p.HasSkin == 0) || !part.Geometries.All(ValidPropSkin)))
+            return false;
         var bones = model.Skeleton?.Bones?.Items;
         if (bones == null || bones.Length == 0) return false;
         if (part.HasSkin != 0)
@@ -438,7 +496,7 @@ class Extract
         }
     }
 
-    void Survey(string folder, float radius, double[] xyz, string capture = null)
+    void Survey(string folder, float radius, double[] xyz, string capture = null, HashSet<uint> only = null)
     {
         if (xyz == null || xyz.Length != 3 || xyz.Any(x => !float.IsFinite((float)x)))
             throw new InvalidDataException("Expected a finite camera centre");
@@ -463,7 +521,7 @@ class Extract
             var bounds = map.CMapData;
             var lo = bounds.entitiesExtentsMin;
             var hi = bounds.entitiesExtentsMax;
-            if (rich && map.GrassInstanceBatches != null)
+            if (rich && only == null && map.GrassInstanceBatches != null)
             {
                 // Include a one-metre halo for uncertainty near the sphere boundary.
                 foreach (var b in map.GrassInstanceBatches)
@@ -478,11 +536,14 @@ class Extract
                     bounds.entitiesExtentsMin, bounds.entitiesExtentsMax)) > radius) continue;
             foreach (var e in Entities(map, center, radius))
             {
+                if (only != null && !only.Contains(e.CEntityDef.archetypeName)) continue;
                 var level = e.CEntityDef.lodLevel;
                 if (level != Lod.LODTYPES_DEPTH_HD && level != Lod.LODTYPES_DEPTH_ORPHANHD) continue;
                 if (!types.TryGetValue(e.CEntityDef.archetypeName, out var type))
                 {
-                    if (Vector3.Distance(center, e.Position) <= radius) Count("unknown_archetype_near_origin");
+                    if (Vector3.Distance(center, e.Position) <= radius)
+                        Count(composites.TryGetValue(e.CEntityDef.archetypeName, out var c) && c.StartImapFile.Hash != 0
+                            ? "map_composite_near_origin" : "unknown_archetype_near_origin");
                     continue;
                 }
                 if (e.Scale.X <= 0 || e.Scale.Y <= 0 || e.Scale.Z <= 0) { Count("invalid_scale"); continue; }
@@ -494,6 +555,7 @@ class Extract
                 if (!drawables.Any(p => p.Model.DrawableModels?.High != null)) { Count("no_high"); continue; }
                 Count(level.ToString());
                 if (supplementalTypes.Contains(type.Hash)) Count("x64c_placement");
+                if (composites.ContainsKey(type.Hash)) Count("composite_start_placement");
                 var lodTriangles = new int[4];
                 foreach (var (drawable, _) in drawables)
                 {
@@ -512,7 +574,8 @@ class Extract
                         Count(model is FragDrawable ? "unsupported_fragment_pose" : "skipped_rigged_part");
                         continue;
                     }
-                    if (pose != null) Count(part.HasSkin != 0 ? "fragment_skin_bind" : "fragment_rigid");
+                    if (pose != null) Count(model is not FragDrawable ? "prop_skin_bind" :
+                                            part.HasSkin != 0 ? "fragment_skin_bind" : "fragment_rigid");
                     if (cloth) Count("fragment_cloth_part");
                     foreach (var g in part.Geometries)
                     {

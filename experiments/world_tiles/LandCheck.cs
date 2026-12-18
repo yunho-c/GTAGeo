@@ -24,6 +24,8 @@ partial class Extract
     {
         var counts = new Dictionary<uint,int>();
         var unknown = new Dictionary<uint,int>();
+        var controllers = new List<object>();
+        var mapNames = maps.ToLookup(e => JenkHash.GenHash(e.GetShortNameLower()));
         int invalid = 0, candidates = 0, supplemental = 0, grassBatches = 0;
         long instances = 0;
         var grassMin = new Vector3(float.MaxValue);
@@ -55,6 +57,14 @@ partial class Extract
                 if (!types.TryGetValue(e.CEntityDef.archetypeName, out var type))
                 {
                     uint id = e.CEntityDef.archetypeName.Hash;
+                    if (composites.TryGetValue(id, out var c) && c.StartImapFile.Hash != 0 &&
+                        mapNames[c.StartImapFile.Hash].SingleOrDefault() is RpfEntry start)
+                    {
+                        controllers.Add(new { map = entry.NameLower, entity = e.Index, hash = id,
+                            name = c.Name.ToString(), start = start.NameLower,
+                            end = mapNames[c.EndImapFile.Hash].SingleOrDefault()?.NameLower });
+                        continue;
+                    }
                     unknown[id] = unknown.GetValueOrDefault(id) + 1;
                     continue;
                 }
@@ -79,13 +89,15 @@ partial class Extract
             .Select(q => new[]{"minX","maxX","minY","maxY","z"}.Select(k => (float)q.Element(k).Attribute("value"))));
         File.WriteAllBytes(Path.Combine(output,"height.u8"), h.MaxHeights);
         Save(Path.Combine(output,"counts.json"), counts);
+        Save(Path.Combine(output,"map-controllers.json"), controllers);
         Save(Path.Combine(output,"schedules.json"), types.Values.OfType<TimeArchetype>()
             .ToDictionary(t => t.Hash.Hash, t => t.TimeFlags));
         Save(Path.Combine(output,"supplemental.json"), supplementalTypes);
         Save(Path.Combine(output,"census.json"), new {
             grass_sha256 = Convert.ToHexString(fingerprint.GetHashAndReset()).ToLowerInvariant(),
             supplemental, grassBatches, instances, grassMin=Components(grassMin), grassMax=Components(grassMax),
-            maps = maps.Count, candidates, unknown = unknown.Values.Sum(), invalid, known = counts.Values.Sum(), types = counts.Count,
+            maps = maps.Count, candidates, map_controllers = controllers.Count, unknown = unknown.Values.Sum(),
+            invalid, known = counts.Values.Sum(), types = counts.Count,
             min = Components(min), max = Components(max), height = new {
                 file = file.Path, width = h.Width, height = h.Height, min = Components(h.BBMin), max = Components(h.BBMax)
             }

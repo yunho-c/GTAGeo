@@ -167,12 +167,17 @@ def finish(root, old, archive):
     old_members = {(int(r["x"]),int(r["y"])) for r in grid if r["street_view"]=="True"}
     unavailable = read(root/"audit/unavailable.json")
     supplemental = set(read(root/"census/supplemental.json"))
+    controllers = read(root/"census/map-controllers.json") if "map_controllers" in census else []
+    if (len(controllers) != census.get("map_controllers", 0) or
+            len({(c["map"], c["entity"], c["hash"]) for c in controllers}) != len(controllers) or
+            any(not c["start"] or not c["end"] for c in controllers)):
+        raise ValueError("Incomplete or duplicate composite map links")
     if (not len(covered)==len(grid)==structure["tiles"]==coverage["tiles"]==plan["tiles"]==7800 or
             covered != {k for k in receipt["files"] if k.startswith("tiles/")} or
             old_members != original or len(original) != 657 or
             coverage["supported"] != coverage["nonzero_height_cells"] or
             exceptions["inspected"] != coverage["supported"] - coverage["supported_above_zero"] or
-            census["candidates"] != census["known"]+census["invalid"]+census["unknown"] or
+            census["candidates"] != census["known"]+census["invalid"]+census["unknown"]+len(controllers) or
             census["known"] != structure["placements"]+structure["unavailable_placements"] or
             sum(unavailable.values()) != structure["unavailable_placements"] or
             sum(v for k,v in unavailable.items() if int(k) in supplemental) + structure["supplemental_placements"]

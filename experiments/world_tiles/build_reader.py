@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Build a standalone tile reader without changing the production project or its binaries."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -15,27 +16,37 @@ SOURCE = HERE.parents[1] / "static_geometry" / "extractor"
 V1_SOURCE = "e542d9de65fa2d2d07a56fc9305070d542f13a6c7822924d54726eee098ec993"
 V1_REVISION = "0f3969f0193e121fd0c892dfb77a77ee928d7b2b"
 V1_WORLD = "dcc1705b696fc252367ef204ff5ff9570d4f06a650d40ce0847649b313e8963b"
+V2_SOURCE = "16714564ed467d19187d61198a338c19ea96d4421c8123fe53525bc3137bf431"
+V2_REVISION = "91d210f774fb7cebdac03f37bd86cbc9fe4be761"
 
 
 def build(output, *, csc=None, dependencies=None, source=SOURCE / "Extract.cs", checker=False,
-          station_checker=False):
+          station_checker=False, recovery=False):
     output = output.resolve()
     code = source.read_text(encoding="utf-8-sig")
-    entry = "StationCheck" if station_checker else "LandCheck" if checker else "TileTool"
-    sources = [HERE / ("StationCheck.cs" if station_checker else "World.cs")]
-    if checker:
-        sources.append(HERE / "LandCheck.cs")
+    if recovery:
+        entry, sources = "Recovery", [HERE / "Recovery.cs"]
+    elif station_checker:
+        entry, sources = "StationCheck", [HERE / "StationCheck.cs"]
+    elif checker:
+        entry, sources = "LandCheck", [HERE / "World.cs", HERE / "LandCheck.cs"]
+    else:
+        entry, sources = "TileTool", [HERE / "World.cs"]
     if code.count("class Extract\n{") != 1:
         raise ValueError("Expected the repaired reader's Extract class")
     output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=output) as temp:
         folder = Path(temp)
-        if checksum(source) == V1_SOURCE:
-            if station_checker:
-                raise ValueError("StationCheck requires the v2 extractor")
-            # The original receipt and legacy build both pin the exact v1 source.
+        # Windows checkouts can use CRLF. Match the text as compiled and keep
+        # the exact on-disk hash in the output manifest.
+        digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+        revision = {V1_SOURCE: V1_REVISION, V2_SOURCE: V2_REVISION}.get(digest)
+        if revision:
+            if recovery or (station_checker and revision == V1_REVISION):
+                raise ValueError(f"{entry} requires a newer extractor")
+            # Historical extractors predate composite support in the current census.
             for addition in sources:
-                data = subprocess.check_output(["git", "show", f"{V1_REVISION}:experiments/world_tiles/{addition.name}"],
+                data = subprocess.check_output(["git", "show", f"{revision}:experiments/world_tiles/{addition.name}"],
                                                cwd=HERE)
                 (folder / addition.name).write_bytes(data)
             sources = [folder / p.name for p in sources]
@@ -71,7 +82,7 @@ def build(output, *, csc=None, dependencies=None, source=SOURCE / "Extract.cs", 
                             f"-p:StartupObject={entry}"], check=True)
         provenance = {p.name: checksum(p) for p in
                       [source, *sources, output / f"{entry}.dll", output / "CodeWalker.Core.dll"]}
-    manifest = "checker.json" if checker or station_checker else "reader.json"
+    manifest = "reader.json" if entry == "TileTool" else "checker.json"
     (output / manifest).write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf8")
 
 
@@ -84,8 +95,9 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--checker", action="store_true", help="Build the landmass audit utility")
     mode.add_argument("--station-checker", action="store_true", help="Build the independent archive geometry check")
+    mode.add_argument("--recovery", action="store_true", help="Inspect missing placements from the original v2 atlas")
     args = parser.parse_args()
     if bool(args.csc) != bool(args.dependencies):
         parser.error("Supply both --csc and --dependencies or neither")
     build(args.output, csc=args.csc, dependencies=args.dependencies, source=args.source,
-          checker=args.checker, station_checker=args.station_checker)
+          checker=args.checker, station_checker=args.station_checker, recovery=args.recovery)

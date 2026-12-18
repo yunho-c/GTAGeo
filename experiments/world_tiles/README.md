@@ -4,6 +4,8 @@ This tool builds a spatial index from the Legacy game archives and reconstructs 
 
 See the [O16W pilot measurements](BENCHMARK.md) for paired timings, the [station atlas](ATLAS.md) for the 657 surveyed tiles and the [v1 landmass](LANDMASS.md) for the original 7,800-tile base map and its validation.
 
+The [placement recovery audit](RECOVERY.md) explains the remaining 172 v2 records. Current builds include the 152 newly resolved in-world placements. The regional validation store and inspection-only exports are separate from the published landmass.
+
 ## Layout and query semantics
 
 A build takes a set of seed centres and covers the union of the **128 m grid squares** touched by their 45 m horizontal discs. Each square spans the full vertical range. The reader walks the map files once per build. It stores eligible High placements across the requested squares, including off-route objects. A different centre within the covered area can use the same store.
