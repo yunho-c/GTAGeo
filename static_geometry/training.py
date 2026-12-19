@@ -12,9 +12,9 @@ import numpy as np
 
 from scripts import atlas_media, static_rgb
 from .cameras import project, read_range
-from .grass import OFFSET_Z_M, RADIUS_M
+from .grass import MODEL_RADIUS_SCALE, OFFSET_Z_M, RADIUS_M
 from .inputs import atlas_source
-from .mesh import PROXY_ASSETS, SURFACE_POLICY, masked, write_ply
+from .mesh import PROXY_ASSETS, SURFACE_POLICY, masked, read_surface, write_ply
 from .occupancy import rasterize, surfaces
 from .reference import Reference, check_file, verify_scene
 
@@ -40,7 +40,8 @@ def confidence(projection, measured, groups, radius, tolerance):
                 geometry_confident=match & ~edge & ~uncertain)
 
 
-def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_origin=None):
+def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_origin=None,
+           neighbors=None):
     """Write derived files outside the reference. Original groups and poses stay intact."""
     scene = view.scene
     if scene.hour != source.hour:
@@ -58,6 +59,10 @@ def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_ori
     check_file(capture / rgb, record["sha256"][rgb])
     if static_rgb.menu_repetition(atlas_media.read_rgb(capture / rgb))["suspect"]:
         raise ValueError(f"Suspected menu in {capture}")
+    evidence = None
+    if neighbors is not None:
+        scene, evidence = neighbors.filter(capture.parent.name + "/" + capture.name, scene, source)
+        write_ply(output / "visible-high.ply", *read_surface(scene))
     projection, overflow = project(scene.surface, source.camera, stride, filter_fences=True)
     measured = read_range(capture, record)[::stride, ::stride]
     quality = confidence(projection, measured, scene.groups, scene.scene["radius"], tolerance)
@@ -77,8 +82,14 @@ def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_ori
                 hour=scene.hour, time_flags_source=scene.time_flags_source,
                 time_flags_sha256=view.reference.time_flags_sha256 if scene.time_flags_source == "catalog" else None,
                 surface_policy=SURFACE_POLICY, excluded_proxy_assets=sorted(PROXY_ASSETS),
+                placement_policy=scene.scene.get("placementPolicy"),
+                placement_sha256=view.reference.placements.sha256 if view.reference.placements else None,
+                visibility=evidence,
                 grass_instances=len(instances.anchors) if instances.available else None,
-                instance_radius_m=RADIUS_M, instance_offset_z_m=OFFSET_Z_M,
+                instance_mask="model-cylinder" if instances.modeled else "sphere",
+                instance_radius_m=None if instances.modeled else RADIUS_M,
+                instance_offset_z_m=None if instances.modeled else OFFSET_Z_M,
+                model_radius_scale=MODEL_RADIUS_SCALE if instances.modeled else None,
                 stride=stride, tolerance_m=tolerance, cell_m=cell_m, layer_limit=overflow,
                 solid_triangles=len(solid.faces), ignore_triangles=len(unknown.faces), counts=counts)
     if grid_origin is not None:
@@ -96,13 +107,18 @@ def export(view, source, output, *, cell_m, stride=1, tolerance=.09375, grid_ori
     return info
 
 
-def prepare(reference, captures, output, stations, condition, *, time_flags=None, **options):
+def prepare(reference, captures, output, stations, condition, *, time_flags=None, placements=None,
+            model_masks=False, cross_view=False, **options):
     reference, captures, output = (Path(p).resolve() for p in (reference, captures, output))
     if any(p == output or p in output.parents for p in (reference, captures)):
         raise ValueError("Use a separate destination outside the reference and captures")
-    ref = Reference(reference, time_flags=time_flags)
+    ref = Reference(reference, time_flags=time_flags, placements=placements, model_masks=model_masks)
     records = static_rgb.training_records(captures)
     duplicates = static_rgb.duplicate_keys(records)
+    neighbors = None
+    if cross_view:
+        from .visibility import Neighbors
+        neighbors = Neighbors(captures, records, condition)
     checked = set()
     for station in stations:
         key = station + "/" + condition
@@ -123,7 +139,7 @@ def prepare(reference, captures, output, stations, condition, *, time_flags=None
         with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
             stage = Path(temp) / "targets"
             stage.mkdir()
-            info = export(view, source, stage, **options)
+            info = export(view, source, stage, neighbors=neighbors, **options)
             stage.rename(destination)
         print(key, json.dumps(info), flush=True)
 
@@ -135,6 +151,9 @@ if __name__ == "__main__":
     parser.add_argument("stations", nargs="+")
     parser.add_argument("--condition", default="daylight")
     parser.add_argument("--time-flags", type=Path, help="MeshDetail schedule catalog for older High streams")
+    parser.add_argument("--placements", type=Path, help="MeshDetail placement and procedural model catalog")
+    parser.add_argument("--model-masks", action="store_true", help="Use optional model bounds from --placements")
+    parser.add_argument("--cross-view", action="store_true", help="Use independent zero-wind training cameras")
     parser.add_argument("--cell-m", type=float, required=True, help="Fence resolution and optional grid cell width")
     parser.add_argument("--grid-origin", type=float, nargs=3, help="Lower XYZ corner of a local 64-cubed crop")
     parser.add_argument("--stride", type=int, default=1)

@@ -17,9 +17,15 @@ GRASS_MAX_VERTICAL_M = .05
 
 class Surface:
     """Camera-centred front-facing triangles. Trace through holes without subdivision."""
-    def __init__(self, survey, fragments=True, interiors=True, *, visible=False, two_sided=False):
+    def __init__(self, survey, fragments=True, interiors=True, *, visible=False, two_sided=False,
+                 offset=None):
         self.folder, self.groups, self.radius = survey.folder, survey.groups, survey.scene["radius"]
         self.v, faces, ids = read_surface(survey, visible=visible)
+        if offset is not None:
+            # Recompute face culling around a supporting camera. Never modify
+            # the primary scene or its mapped High stream.
+            self.v = np.array(self.v, copy=True)
+            self.v[:, :3] = self.v[:, :3] - offset
         c = self.v[faces, :3]
         normals = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
         keep = (normals * c[:, 0]).sum(axis=1) < 0
@@ -37,7 +43,7 @@ class Surface:
                               if g["material"]["alpha"] else 0 for g in survey.groups])
         self.grass = np.array([g["material"]["name"] in GRASS_LAYERS for g in survey.groups])
         self.opaque = np.array([not masked(g) for g in survey.groups])
-        self.instances = GrassMask(survey.scene)
+        self.instances = GrassMask(survey.scene, getattr(survey, "grass_shapes", None))
 
     def first(self, origins, rays):
         if not len(self.faces):

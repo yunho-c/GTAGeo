@@ -15,7 +15,7 @@ from static_geometry.__main__ import runtime
 from static_geometry.inputs import digest
 from static_geometry.mesh import read_geometry, write_ply
 from .benchmark import cells
-from .build_reader import V1_WORLD
+from .build_reader import V1_WORLD, V1_SOURCE, V2_SOURCE, V3_SOURCE
 
 
 class CoverageTests(unittest.TestCase):
@@ -96,6 +96,37 @@ class ReaderTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing coverage", result.stderr)
         self.assertFalse((self.root / "ply" / (self.key+".ply")).exists())
+
+    def test_placement_upgrade_reindexes_tiles_and_preserves_interiors(self):
+        manifest = Path(self.tool).with_name("reader.json")
+        if manifest.exists() and json.loads(manifest.read_bytes())["Extract.cs"] in (V1_SOURCE, V2_SOURCE, V3_SOURCE):
+            self.skipTest("Requires a placement-aware reader")
+        self.fixture()
+        path = self.world / "world.json"
+        meta = json.loads(path.read_bytes())
+        # Tall narrow model originally leans across y=0. Correcting the pose
+        # brings it back inside the positive half-plane.
+        meta["assets"]["1"]["box"] = dict(min=[-.2, -.2, -10], max=[.2, .2, 10])
+        p = meta["placements"][0]["transform"]
+        p.update(position=[-2, .45, 0], rotation=[.04, 0, 0, float(np.sqrt(1-.04**2))])
+        path.write_text(json.dumps(meta))
+        original = path.read_bytes()
+        change = dict(map="test.ymap", entity=0, hash=1, position=p["position"], flags=0,
+                      original=p["rotation"], rotation=[0, 0, 0, 1])
+        catalog = self.root / "changes.json"
+        catalog.write_text(json.dumps(dict(format="gtageo-placement-v1", changes=[change])))
+        new = self.root / "new"
+        subprocess.run([runtime(), self.tool, "upgrade", self.world, catalog, new], check=True)
+        upgraded = json.loads((new / "world.json").read_bytes())
+        self.assertEqual(upgraded["placements"][0]["transform"]["rotation"], [0,0,0,1])
+        self.assertEqual(upgraded["placements"][2]["interior"], 1)
+        self.assertNotIn(0, json.loads((new / "tiles/-1_-1.json").read_bytes()))
+        self.assertIn(0, json.loads((new / "tiles/-1_0.json").read_bytes()))
+        self.assertEqual(path.read_bytes(), original)
+        again = subprocess.run([runtime(), self.tool, "upgrade", new, catalog, self.root / "again"],
+                               capture_output=True, text=True)
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn("uncorrected", again.stderr)
 
     def test_embedded_visibility_cloth_and_grass_halo(self):
         if not self.v2:

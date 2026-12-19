@@ -1,5 +1,7 @@
 # Instanced High geometry tiles
 
+The [v4 landmass](LANDMASS_V4.md) updates exterior rotations and tile membership, and includes station meshes for all 4,256 centres. Training visibility is evaluated separately for each capture.
+
 This tool builds a spatial index from the Legacy game archives and reconstructs meshes offline. The [v3 landmass](LANDMASS_V3.md) adds 152 recovered placements and daylight lamp filtering to the [v2 landmass](LANDMASS_V2.md) with shared x64c props, fragment cloth, procedural placement metadata and hourly visibility. Each published store includes its matching reader. The production collector and its installed DLL remain independent.
 
 See the [O16W pilot measurements](BENCHMARK.md) for paired timings, the [station atlas](ATLAS.md) for the 657 surveyed tiles and the [v1 landmass](LANDMASS.md) for the original 7,800-tile base map and its validation.

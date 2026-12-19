@@ -69,12 +69,14 @@ def _surface_group(group, visible, hour):
 
 def read_surface(survey, *, visible=True):
     """Use the same capture hour for ray casts, occupancy and mesh exports."""
-    return read_geometry(survey.folder, survey.scene, visible=visible, hour=getattr(survey, "hour", DEFAULT_HOUR))
+    return read_geometry(survey.folder, survey.scene, visible=visible, hour=getattr(survey, "hour", DEFAULT_HOUR),
+                         vertices=getattr(survey, "vertices", None), excluded=getattr(survey, "excluded", ()))
 
 
-def read_geometry(folder, scene, *, visible=False, hour=DEFAULT_HOUR):
+def read_geometry(folder, scene, *, visible=False, hour=DEFAULT_HOUR, vertices=None, excluded=()):
     checked_hour(hour)
-    vertices = np.fromfile(folder / "vertices.f32", "<f4").reshape(-1, 8)
+    if vertices is None:
+        vertices = np.fromfile(folder / "vertices.f32", "<f4").reshape(-1, 8)
     faces = np.fromfile(folder / "faces.i32", "<i4").reshape(-1, 3)
     groups = scene["groups"]
     ids = np.repeat(np.arange(len(groups)), [g["triangles"] for g in groups])
@@ -84,7 +86,8 @@ def read_geometry(folder, scene, *, visible=False, hour=DEFAULT_HOUR):
     # Retain whole triangles whose bounding boxes can intersect the local sphere.
     # Alpha-tested materials are treated as solid. Blended surfaces and decals are omitted.
     # Filter by original group ID so raw streams and attribution remain aligned.
-    keep = np.array([_surface_group(g, visible, hour) for g in groups])[ids]
+    keep = np.array([i not in excluded and _surface_group(g, visible, hour)
+                     for i, g in enumerate(groups)])[ids]
     corners = vertices[faces, :3]
     nearest = np.clip(0., corners.min(axis=1), corners.max(axis=1))
     keep &= np.linalg.norm(nearest, axis=1) <= scene["radius"]

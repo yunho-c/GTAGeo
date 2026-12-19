@@ -35,11 +35,68 @@ partial class Extract
     class World
     {
         public string format;
+        public string placementPolicy;
         public int width;
         public Dictionary<uint, Asset> assets = new();
         public List<Placement> placements = new();
         public List<MapBox> maps = new();
         public List<string> tiles = new();
+    }
+
+    class Correction
+    {
+        public string map { get; set; }
+        public int entity { get; set; }
+        public uint hash { get; set; }
+        public uint flags { get; set; }
+        public float[] position { get; set; }
+        public float[] original { get; set; }
+        public float[] rotation { get; set; }
+    }
+
+    class Catalog
+    {
+        public string format { get; set; }
+        public List<Correction> changes { get; set; }
+    }
+
+    // Reuse a packed world's local High assets and packed grass verbatim.
+    // Recompute the broad phase too, since a rotated box can cross a tile edge.
+    static void Upgrade(string source, string catalog, string output)
+    {
+        var data = Read<Catalog>(catalog);
+        var world = Read<World>(Path.Combine(source,"world.json"));
+        if (data.format != PlacementPolicy || world.format != Format || world.placementPolicy != null)
+            throw new InvalidDataException("Expected a matching catalog and an uncorrected v2-format world");
+        var changes = data.changes.ToDictionary(c => (c.map,c.entity));
+        var cells = world.tiles.ToDictionary(k => (int.Parse(k.Split('_')[0]),int.Parse(k.Split('_')[1])),
+                                             k => new List<int>());
+        int count=0;
+        for (int i=0; i<world.placements.Count; ++i)
+        {
+            var p = world.placements[i];
+            var map = world.maps[p.map].name;
+            var t = p.transform;
+            if (p.interior == null && changes.TryGetValue((map,p.entity), out var c))
+            {
+                if (c.hash != p.hash || !t.position.SequenceEqual(c.position) ||
+                    !t.rotation.SequenceEqual(c.original) || (c.flags & 1) != 0 ||
+                    !c.rotation.SequenceEqual(YawRotation(new Quaternion(c.original), c.flags).ToArray()))
+                    throw new InvalidDataException($"Placement mismatch at {map} entity {p.entity}");
+                t.rotation = c.rotation;
+                ++count;
+            }
+            var (lo, hi) = world.assets[p.hash].box.Extents(t.Entity());
+            foreach (var list in Overlap(cells,world.width,lo,hi)) list.Add(i);
+        }
+        world.placementPolicy = PlacementPolicy;
+        var tiles = Directory.CreateDirectory(Path.Combine(output,"tiles")).FullName;
+        foreach (var ((x,y), list) in cells) Save(Path.Combine(tiles, $"{x}_{y}.json"), list);
+        Save(Path.Combine(output,"world.json"),world);
+        Save(Path.Combine(output,"policy.json"), new {surface_policy=Policy, preview_hour=PreviewHour,
+            placement_policy=PlacementPolicy, excluded_proxy_assets=Proxies, time_flags_source="embedded", format=Format});
+        Console.WriteLine($"{count} corrected rotations, {world.placements.Count} placements, " +
+                          $"{cells.Count} tiles, {cells.Values.Sum(x=>x.Count)} references");
     }
     class MapBox
     {
@@ -269,7 +326,7 @@ partial class Extract
 
     void Tile(IEnumerable<double[]> centers, int width, float radius)
     {
-        var world = new World {format=Format, width=width};
+        var world = new World {format=Format, width=width, placementPolicy=PlacementPolicy};
         world.tiles.AddRange(centers.SelectMany(c => Cells(Center(c), radius, width))
                                    .Distinct().OrderBy(k => k, StringComparer.Ordinal));
         var cells = world.tiles.ToDictionary(k => (int.Parse(k.Split('_')[0]),int.Parse(k.Split('_')[1])),
@@ -332,7 +389,7 @@ partial class Extract
         packedGrass.Flush();
         Save(Path.Combine(root,"grass.json"), blocks);
         Save(Path.Combine(root,"policy.json"), new {surface_policy=Policy, preview_hour=PreviewHour,
-            excluded_proxy_assets=Proxies, time_flags_source="embedded", format=Format});
+            placement_policy=PlacementPolicy, excluded_proxy_assets=Proxies, time_flags_source="embedded", format=Format});
         foreach (var ((x,y), list) in cells) Save(Path.Combine(tiles, $"{x}_{y}.json"), list);
         Save(Path.Combine(root,"world.json"), world);
         Console.WriteLine($"{world.tiles.Count} tiles, {world.placements.Count} placements, {world.assets.Count} assets");
@@ -355,6 +412,16 @@ partial class Extract
             pack = File.OpenRead(Path.Combine(path,"assets.bin"));
         }
         public void Dispose() { pack.Dispose(); packedGrass?.Dispose(); }
+
+        public void ClearGeometry()
+        {
+            foreach (var asset in world.assets.Values)
+            foreach (var part in asset.groups)
+            {
+                part.geometry = null;
+                part.positions = null;
+            }
+        }
 
         List<object> GrassAt(double[] xyz, float radius)
         {
@@ -455,7 +522,7 @@ partial class Extract
             }
             if (groups.Count == 0) throw new InvalidDataException("Empty survey");
             Save(Path.Combine(folder,"scene.json"), new {capture=(string)null, center=xyz, radius,
-                fragmentPose="intact-bind-v1", counts=new {tileGroups=groups.Count},
+                world.placementPolicy, fragmentPose="intact-bind-v1", counts=new {tileGroups=groups.Count},
                 grassBatches=GrassAt(xyz,radius+1), groups});
         }
 
@@ -523,6 +590,11 @@ partial class Extract
 
     public static void RunTiles(string[] args)
     {
+        if (args.Length==4 && args[0]=="upgrade")
+        {
+            Upgrade(args[1],args[2],args[3]);
+            return;
+        }
         if (args.Length != 7 && args.Length != 5 && !(args.Length==6 && args[0]=="ply"))
             throw new ArgumentException("build OUT JOBS RADIUS WIDTH GAME SHADERS | replay/ply OUT JOBS RADIUS WORLD [HOUR]");
         string folder = args[1];
@@ -543,9 +615,13 @@ partial class Extract
             using var reader = new Reader(args[4]);
             bool rich = args[0] == "replay";
             Directory.CreateDirectory(rich ? Path.Combine(folder,"textures") : folder);
+            int processed = 0;
             foreach (var pair in jobs)
+            {
                 if (rich) reader.Replay(Path.Combine(folder,"scenes",pair.Key),pair.Value,radius);
                 else reader.Ply(Path.Combine(folder,pair.Key+".ply"),pair.Value,radius,hour);
+                if (++processed % 64 == 0) reader.ClearGeometry();
+            }
         }
         else throw new ArgumentException("Unknown tile operation");
     }

@@ -6,6 +6,8 @@ The [Street View gallery](../experiments/streetview/README.md) shows the ten unf
 
 The [full Street View mesh atlas](ATLAS.md) covers the ground collection's 4,256 camera centres. Its sequence table preserves repeated visits, and its collector can attach newly verified captures while the image run continues.
 
+The [v4 landmass](../experiments/world_tiles/LANDMASS_V4.md) includes placement corrections and a daytime High PLY for each station. See [training geometry](TRAINING.md#placement-and-view-corrections) for the older-reference upgrade, per-camera visibility and optional model-based uncertainty masks.
+
 ## Setup
 
 Run PowerShell at the repository root with **x64 Python 3.12** and an **x64 .NET 9 SDK**. Set `Paths.GTAV` and `Paths.Data` in `config.toml`. This step creates a separate interpreter and builds the CodeWalker reader in a Git-ignored directory. On a machine with a prepared `data/static-tools` directory, skip to [Build a collection](#build-a-collection).

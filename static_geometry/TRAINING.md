@@ -2,6 +2,31 @@
 
 Use the intact High mesh for structural surfaces. Use the alpha-aware tracer for camera visibility. For occupancy, rasterize the solid and ignore meshes separately. The captured range remains the independent metric measurement. Keep normals, material maps and height textures for appearance and inspection. No height displacement enters these targets.
 
+## Placement and view corrections
+
+Current rich extractions and the [v4 landmass](../experiments/world_tiles/LANDMASS_V4.md) apply `gtageo-placement-v1` before selecting geometry. This empirical rule affects slightly tilted exterior placements with the YMAP `ALLOW_FULL_ROTATION` bit clear, tilt of at least 0.02° and both horizontal quaternion components at most 0.05 in absolute value. The corrected rotation is about world Z, with angle `sign(z) * 2 * acos(clamp(w, -1, 1))`. Interior instances keep their original rotations. The vertex transform, normals, tangent frame and placement metadata use the same pose.
+
+For an older intact High survey, use `Reference(root, placements=catalog)` or pass `--placements` to training. The reader rotates existing groups around their pivots in memory. It checks the original pose before applying the change and skips scenes already carrying this policy. This path cannot add an object outside the earlier extraction bounds. Use a v4 tile replay to refresh those bounds. Existing saved PLYs, GLBs and projections retain their original settings. Generate a catalog from the matching Legacy installation if the packaged one is unavailable.
+
+~~~powershell
+& $dotnet "$reader\MeshDetail.dll" $game $shaders --placement-catalog "$out\placements.json"
+~~~
+
+The following example uses a verified v4 rich reference and the zero-wind collection. Use a new destination each time. The static training command also accepts `--time-flags` for older surveys.
+
+~~~powershell
+$python = ".\data\static-tools\.venv\Scripts\python.exe"
+$base = "E:\GTAGeo-data\road-runs\20m"
+$v4 = "$base\world-landmass-20261218-placement-v4"
+& $python -m static_geometry.training "$v4\fresh-direct" "$base\static-20261217" "data\placement-review" station-00001 --cell-m .1875 --stride 4 --placements "$v4\placements.json" --cross-view
+~~~
+
+`--cross-view` selects up to two calibrated, screened zero-wind training cameras in the same condition and hour. The camera centres must be at least 2 m from the target and 3 m from one another. For 45 m surveys the maximum separation from the target is 43 m. The evidence uses the supporting cameras' measured ranges inside the shared coverage, with a three-pixel exclusion around measured edges. The target depth never votes. Unavailable witnesses leave the geometry unchanged.
+
+A witness first checks whether at least half the rays hitting an exterior placement end over 10 cm early and at most 20% match within 5 cm. It traces those rays again with the candidate placements removed together. A positive vote requires at least five recovered matches, recovery of at least 80% of all hits and zero lost matches. A second camera can veto the exclusion with three matches covering at least 60% of its hits. The view's `visible-high.ply`, depth, solid and ignore meshes share the resulting exclusions. The world, original group IDs and other views remain intact. Include the witness capture hashes, exclusion list, placement policy and catalog digest from `targets.json` in cache keys. Keep evaluation cameras out of this process.
+
+Add `--model-masks` with `--placements` to test terrain-aligned cylinders spanning the decoded model height and 70% of the model radius, scaled per instance. These affect uncertainty only. They never add solid plant surfaces. For custom grids use `scene.surface.instances.grid` with the catalog and `model_masks=True`, since the anchor coordinates alone omit the scale and orientation. The default remains the sphere. The new cylinders exposed more errors on the fresh validation sample despite retaining more correct samples.
+
 ## Hourly visibility and reflections
 
 The [surface reader](mesh.py) always excludes the reflection proxies `dt1_02_rfl_proxy.ydr` and `sm_20_tun1_reflect.ydr`. The latter otherwise blocks rays into the tunnel. Other drawables follow their archetype schedules. For example, `hw1_08_emissive_e.ydr` is active from 20:00 up to 06:00. The car wash shutters are active from 02:00 up to 08:00.

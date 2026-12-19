@@ -443,6 +443,75 @@ class Extract
         return count;
     }
 
+    // Legacy daylight observations support this narrow yaw rule for slightly
+    // tilted exterior placements. Steeper rotations can be intentional even
+    // when ALLOW_FULL_ROTATION is clear. Preserve the authored rotation angle.
+    const string PlacementPolicy = "gtageo-placement-v1";
+    static Quaternion PlacementRotation(YmapEntityDef e) => e.MloParent != null || e.IsMlo
+        ? e.Orientation : YawRotation(e.Orientation, (uint)e.CEntityDef.flags);
+
+    static Quaternion YawRotation(Quaternion q, uint flags)
+    {
+        const uint AllowFullRotation = 1;
+        if ((flags & AllowFullRotation) != 0 ||
+            Math.Max(Math.Abs(q.X), Math.Abs(q.Y)) > .05f ||
+            Math.Sqrt(q.X*q.X + q.Y*q.Y) < Math.Sin(.01 * Math.PI / 180)) return q;
+        double half = Math.Sign(q.Z) * Math.Acos(Math.Clamp((double)q.W, -1, 1));
+        return new Quaternion(0, 0, (float)Math.Sin(half), (float)Math.Cos(half));
+    }
+
+    // This small sidecar upgrades old surveys and packed worlds without
+    // rewriting or re-extracting the original High vertex streams.
+    void PlacementCatalog(string destination)
+    {
+        var changes = new List<object>();
+        var vegetation = new SortedSet<uint>();
+        foreach (var file in maps)
+        {
+            var map = RpfFile.GetFile<YmapFile>(file);
+            if (map.GrassInstanceBatches != null)
+                foreach (var b in map.GrassInstanceBatches) vegetation.Add(b.Batch.archetypeName);
+            foreach (var e in map.AllEntities ?? Array.Empty<YmapEntityDef>())
+            {
+                var level = e.CEntityDef.lodLevel;
+                if (level != Lod.LODTYPES_DEPTH_HD && level != Lod.LODTYPES_DEPTH_ORPHANHD) continue;
+                var q = e.Orientation;
+                var yaw = PlacementRotation(e);
+                if (yaw == q) continue;
+                changes.Add(new {map=file.NameLower, entity=e.Index, hash=e.CEntityDef.archetypeName.Hash,
+                    position=Components(e.Position), flags=(uint)e.CEntityDef.flags,
+                    original=new[]{q.X,q.Y,q.Z,q.W}, rotation=new[]{yaw.X,yaw.Y,yaw.Z,yaw.W}});
+            }
+        }
+        var shapes = new Dictionary<uint,float[]>();
+        foreach (uint key in vegetation)
+        {
+            if (!types.TryGetValue(key, out var type)) continue;
+            float radius=0, lo=float.MaxValue, hi=float.MinValue;
+            foreach (var (model, _) in Drawables(type, out _))
+            foreach (var part in model.DrawableModels?.High ?? Array.Empty<DrawableModel>())
+            {
+                if (!RestPose(model, part, out var rest, out _)) continue;
+                foreach (var g in part.Geometries)
+                {
+                    var v = g.VertexData;
+                    if (v == null || g.IndexBuffer?.Indices == null || g.Shader == null) continue;
+                    for (int i=0; i<v.VertexCount; ++i)
+                    {
+                        var p = Vector3.TransformCoordinate(v.GetVector3(i, (int)VertexSemantics.Position), rest);
+                        radius = Math.Max(radius, MathF.Sqrt(p.X*p.X+p.Y*p.Y));
+                        lo = Math.Min(lo,p.Z);
+                        hi = Math.Max(hi,p.Z);
+                    }
+                }
+            }
+            if (radius > 0 && hi > lo) shapes.Add(key, new[]{radius,lo,hi});
+        }
+        using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write);
+        JsonSerializer.Serialize(output, new {format=PlacementPolicy, changes, shapes});
+        Console.WriteLine($"{changes.Count} rotation candidates, {shapes.Count}/{vegetation.Count} model bounds");
+    }
+
     IEnumerable<YmapEntityDef> Entities(YmapFile map, Vector3 center, float radius)
     {
         foreach (var e in map.AllEntities)
@@ -450,6 +519,7 @@ class Extract
             if (!interiors || !e.IsMlo || !types.TryGetValue(e.CEntityDef.archetypeName, out var type)
                 || !(type is MloArchetype))
             {
+                if (rich) e.Orientation = PlacementRotation(e);
                 yield return e;
                 continue;
             }
@@ -593,6 +663,7 @@ class Extract
         }
         if (groups.Count == 0) throw new InvalidDataException("No static High geometry in the selected region.");
         var scene = new { capture, center = xyz, radius,
+                          placementPolicy = rich ? PlacementPolicy : null,
                           fragmentPose = fragments.Count > 0 ? "intact-bind-v1" : null, counts, grassBatches, groups };
         File.WriteAllText(Path.Combine(folder, "scene.json"), JsonSerializer.Serialize(scene));
         Console.WriteLine($"{folder}  {groups.Count} groups  {indices.BaseStream.Position / 12} triangles");
@@ -600,6 +671,13 @@ class Extract
 
     static void Main(string[] args)
     {
+        if (args.Length == 4 && args[2] == "--placement-catalog")
+        {
+            var extractor = new Extract(args[0], args[1], Path.GetDirectoryName(Path.GetFullPath(args[3])),
+                                        true, true, true, new HashSet<string>());
+            extractor.PlacementCatalog(args[3]);
+            return;
+        }
         // Upgrade visibility on saved High streams without rebuilding their geometry.
         if (args.Length == 3 && args[1] == "--time-flags")
         {

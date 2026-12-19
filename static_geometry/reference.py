@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Portable, read-only access to a GTAGeo static geometry collection."""
+from copy import copy
 from functools import cached_property
 import hashlib
 import json
@@ -106,9 +107,16 @@ def load_projection(root, key, entry):
 class Scene(Survey):
     """Local GTA axes in metres. Triangle group IDs index groups and original attributes."""
 
-    def __init__(self, folder, *, mapped=True, hour=DEFAULT_HOUR, time_flags=None):
+    def __init__(self, folder, *, mapped=True, hour=DEFAULT_HOUR, time_flags=None,
+                 placements=None, model_masks=False):
         self._hour = checked_hour(hour)
         super().__init__(folder, mapped=mapped)
+        if model_masks and placements is None:
+            raise ValueError("Model masks require a placement catalog")
+        self.excluded = frozenset()
+        self.grass_shapes = placements.shapes if model_masks else None
+        if placements is not None:
+            placements.apply(self)
         self.time_flags_source = "embedded"
         for group in self.groups:
             if "timeFlags" in group:
@@ -126,6 +134,18 @@ class Scene(Survey):
     @property
     def center(self):
         return np.asarray(self.scene["center"], np.float64)
+
+    def excluding(self, placements):
+        """Make a view-local copy, retaining group numbers and raw streams."""
+        from .placements import placement
+        keys = set(placements)
+        if None in keys:
+            raise ValueError("Only exterior placements can be excluded")
+        result = copy(self)
+        result.__dict__.pop("surface", None)
+        result.excluded = self.excluded | frozenset(
+            i for i, g in enumerate(self.groups) if placement(g) in keys)
+        return result
 
     def mesh(self):
         """Return compact XYZ vertices, oriented triangular faces and one group ID per face."""
@@ -163,12 +183,15 @@ class View:
 
     @cached_property
     def scene(self):
-        return Scene(self.folder, hour=self.hour, time_flags=self.reference.time_flags)
+        return Scene(self.folder, hour=self.hour, time_flags=self.reference.time_flags,
+                     placements=self.reference.placements, model_masks=self.reference.model_masks)
 
     def ranges(self):
         """Return range_m, group_id, valid_ray and, for atlas pairs, capture_scale."""
         if "projection" not in self.entry:
             raise ValueError("This collection was built without --ranges")
+        if self.reference.placements is not None:
+            raise ValueError("Rebuild saved ranges to apply the placement catalog")
         scene = self.reference.index["scenes"][self.entry["scene"]]
         if self.reference.time_flags is not None and scene.get("time_flags_source") != "embedded":
             raise ValueError("Rebuild saved ranges to apply the time flags catalog")
@@ -179,9 +202,16 @@ class View:
 class Reference:
     """Load an index without a game install, Blender or the extractor."""
 
-    def __init__(self, root, *, time_flags=None):
+    def __init__(self, root, *, time_flags=None, placements=None, model_masks=False):
         self.root = Path(root)
         self.index = read_index(self.root)
+        self.placements = None
+        self.model_masks = model_masks
+        if placements is not None:
+            from .placements import Catalog
+            self.placements = Catalog(placements)
+        elif model_masks:
+            raise ValueError("Model masks require a placement catalog")
         self.time_flags = self.time_flags_sha256 = None
         if time_flags is not None:
             self.time_flags, self.time_flags_sha256 = load_time_flags(time_flags)

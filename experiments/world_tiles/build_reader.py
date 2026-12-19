@@ -18,6 +18,8 @@ V1_REVISION = "0f3969f0193e121fd0c892dfb77a77ee928d7b2b"
 V1_WORLD = "dcc1705b696fc252367ef204ff5ff9570d4f06a650d40ce0847649b313e8963b"
 V2_SOURCE = "16714564ed467d19187d61198a338c19ea96d4421c8123fe53525bc3137bf431"
 V2_REVISION = "91d210f774fb7cebdac03f37bd86cbc9fe4be761"
+V3_SOURCE = "766925cf22a9615778016c43e722ac0fcf3d412d63555e69988e228b79b11018"
+V3_REVISION = "1c94e4b6073d41771826a67a8632a46582ebf18d"
 
 
 def build(output, *, csc=None, dependencies=None, source=SOURCE / "Extract.cs", checker=False,
@@ -40,11 +42,11 @@ def build(output, *, csc=None, dependencies=None, source=SOURCE / "Extract.cs", 
         # Windows checkouts can use CRLF. Match the text as compiled and keep
         # the exact on-disk hash in the output manifest.
         digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
-        revision = {V1_SOURCE: V1_REVISION, V2_SOURCE: V2_REVISION}.get(digest)
+        revision = {V1_SOURCE: V1_REVISION, V2_SOURCE: V2_REVISION, V3_SOURCE: V3_REVISION}.get(digest)
         if revision:
-            if recovery or (station_checker and revision == V1_REVISION):
+            if (recovery and revision != V3_REVISION) or (station_checker and revision == V1_REVISION):
                 raise ValueError(f"{entry} requires a newer extractor")
-            # Historical extractors predate composite support in the current census.
+            # Pin the partial class extensions to the extractor they were built with.
             for addition in sources:
                 data = subprocess.check_output(["git", "show", f"{revision}:experiments/world_tiles/{addition.name}"],
                                                cwd=HERE)
