@@ -65,8 +65,12 @@
           <button data-list="crashes" disabled><svg class="crash-icon"><use href="#cross"/></svg><span>Crash sites</span><b>—</b><svg><use href="#arrow"/></svg></button>
           <button data-list="deferred" disabled><i aria-hidden="true"></i><span>Queued for recovery</span><b>—</b><svg><use href="#arrow"/></svg></button>
         </div>
-        <div class="map-wrap"><canvas id="map" aria-label="Road network with planned, verified, retry and current stations. Pink crosses mark crash sites and purple diamonds mark stations queued for recovery."></canvas>
-          <div class="legend"><span>Planned</span><span>Verified</span><span>Retry</span><span>Current</span></div>
+        <div class="map-wrap"><canvas id="map" tabindex="0" aria-label="Capture map. Drag or use arrow keys to pan. Scroll, pinch or use plus and minus to zoom. Home shows the whole map. Pink crosses mark crashes, purple diamonds mark deferred stations and orange circles show deferral radii."></canvas>
+          <div class="map-controls">
+            <button id="zoom-in" aria-label="Zoom in" title="Zoom in (+)" disabled><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+            <button id="zoom-out" aria-label="Zoom out" title="Zoom out (−)" disabled><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+          </div>
+          <div class="legend"><span>Planned</span><span>Verified</span><span>Retry</span><span>Current</span><span id="radius-label" hidden></span></div>
           <div id="map-detail" hidden><a id="map-link" target="_blank" rel="noreferrer"><span></span><svg><use href="#external"/></svg></a><span id="map-info"></span></div>
         </div>
         <div class="bar location"><svg><use href="#pin"/></svg><div><div class="sub" id="current-label">Current station</div><a id="current-road" target="_blank" rel="noreferrer">—</a></div>

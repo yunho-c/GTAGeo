@@ -5,6 +5,7 @@ from datetime import datetime
 from functools import lru_cache
 import gzip
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -74,12 +75,20 @@ def regional_status(root, stations, verified, info):
         crashes = {key(k): n for k, n in data["crashes"].items()}
         if any(type(n) is not int or n < 1 for n in crashes.values()):
             raise ValueError("Invalid crash count")
+        # Only the dispatcher identifies triggers. Its deferred list also
+        # includes the tunnel hold and stations awaiting validation.
+        centers = {key(k) for k in data.get("centers", [])}
+        radius = data.get("radius_xy_m")
+        if centers and (not centers.issubset(crashes) or type(radius) not in (float, int)
+                        or not math.isfinite(radius) or radius <= 0):
+            centers.clear()
         deferred = {key(k) for k in data["deferred"]}
         deferred.difference_update(verified)
         if info["archived"] == info["requested"]:
             deferred.clear()
         validation = {key(k) for k in data.get("validation_deferred", [])}
         return dict(crashes=crashes, deferred=sorted(deferred),
+                    centers=sorted(centers), radius_m=radius if centers else None,
                     validation=sorted(validation & deferred), phase=data["phase"],
                     previous=data["controller"] != info["pid"])
     except (KeyError, ValueError, AttributeError, TypeError, OSError, WindowsReadError):

@@ -9,10 +9,14 @@ const link = key => $("planner").href + "&station=" + encodeURIComponent(plan.st
 const phaseNames = {pilot:"Pilot", regional:"Regional", infill:"Road infill"};
 const colors = {planned:"#7894a0", verified:"#63e8b6", retry:"#ff9666", current:"#ffe274",
                 crash:"#ff8290", deferred:"#c9a0ff"};
-let plan, live, inspecting = null, shown = null, loading = false, focus = false, fetching = null;
+let plan, live, inspecting = null, shown = null, loading = false, fetching = null;
 const counts = {};
 let mouseBin = -1;
 let mapKey = null, markers = [];
+let land, roads, planned, frame;
+const map = $("map");
+const view = {mode:"whole", x:180, y:1780, zoom:1};
+const maxZoom = 160;
 
 function duration(seconds) {
   const minutes = Math.round(seconds / 60);
@@ -44,7 +48,10 @@ function init() {
     bin.addEventListener("pointerleave", () => { mouseBin = -1; barInfo(); });
     $("bars").append(bin);
   }
-  new ResizeObserver(drawMap).observe($("map"));
+  land = mapPath(plan.land);
+  roads = mapPath(plan.roads);
+  planned = Object.keys(plan.stations);
+  new ResizeObserver(drawMap).observe(map);
 }
 function barInfo() {
   text("bar-info", mouseBin < 0 ? "5 min intervals" : $("bars").children[mouseBin].title);
@@ -122,7 +129,9 @@ function render(s) {
   else $("current-road").removeAttribute("href");
   text("batch", s.batch.total ? s.batch.done + " / " + s.batch.total : "—");
   text("batch-label", s.regions?.phase === "recovery" ? "Recovery batch" : "Batch verified");
-  $("zoom").disabled = !focus && !s.current && !s.ids.length;
+  const radius = s.regions?.radius_m;
+  $("radius-label").hidden = !radius;
+  if (radius) text("radius-label", fmt(radius) + " m");
   drawMap();
   showPhoto();
 }
@@ -187,13 +196,14 @@ function issueRows(kind) {
   if (kind === "deferred") return live.regions?.deferred;
   return kind === "errors" ? Object.keys(live.errors) : live[kind];
 }
-function stationInfo(key) {
+function stationInfo(key, compact = false) {
   const info = [];
   const n = live.regions?.crashes[key];
   if (n) info.push(fmt(n) + (n === 1 ? " crash" : " crashes"));
+  if (live.regions?.centers?.includes(key)) info.push(compact ? "Trigger" : "Deferral trigger");
   if (live.ids.includes(key)) info.push("Verified");
   else if (live.regions?.deferred.includes(key)) {
-    info.push(live.regions.validation.includes(key) ? "Queued after validation" : "Queued for recovery");
+    info.push(live.regions.validation.includes(key) ? "Queued after validation" : compact ? "Deferred" : "Queued for recovery");
   } else if (live.regions) info.push("Awaiting verification");
   if (live.current === key) info.push("Current");
   return info.join(" · ");
@@ -204,7 +214,7 @@ for (const btn of document.querySelectorAll("[data-list]")) {
     const rows = issueRows(kind);
     text("issue-title", btn.querySelector("span").textContent + " · " + fmt(rows.length));
     text("issue-note", {
-      crashes: "Recorded crash locations at the last dispatch. A station stays on this list after a successful retry.",
+      crashes: "Recorded crash locations at the last dispatch. Orange circles mark the radius around each deferral trigger. Crash sites stay on this list after a successful retry.",
       deferred: "The dispatcher revisits these stations after the main pass. Stations leave this list as their captures verify.",
       retries: "The recorder deferred these stations for another attempt after a stencil warning.",
       reviews: "These verified captures have quality flags. The final report also checks spacing, height and duplicate images.",
@@ -246,14 +256,70 @@ for (const btn of document.querySelectorAll("[data-list]")) {
     $("issues").showModal();
   };
 }
+// World XY coordinates are in metres. Keep the same camera between live updates.
+function mapMetrics() {
+  const w = map.clientWidth, h = map.clientHeight;
+  const fit = Math.min((w - 20) / 7900, (h - 49) / 11100);
+  return {w, h, fit, ox:w/2, oy:(h-30)/2};
+}
+function requestMap() {
+  if (!frame) frame = requestAnimationFrame(() => { frame = null; drawMap(); });
+}
 function zoomMap(zoomed, key = null) {
-  focus = zoomed;
+  if (!live) return;
   mapKey = key;
-  $("zoom").setAttribute("aria-pressed", String(focus));
-  $("zoom").querySelector("span").textContent = focus ? "Whole map" : "Follow station";
+  if (!zoomed) {
+    Object.assign(view, {mode:"whole", x:180, y:1780, zoom:1});
+  } else {
+    const station = plan.stations[key || live.current || live.ids[0]];
+    if (!station) return;
+    const {w, h, fit} = mapMetrics();
+    const detail = Math.min(w / 420, (h - 42) / 340) / fit;
+    Object.assign(view, {mode:key ? "free" : "follow", x:station[2], y:station[3],
+                         zoom:Math.max(view.zoom, detail)});
+  }
   drawMap();
 }
-$("zoom").onclick = () => zoomMap(!focus);
+$("zoom").onclick = () => zoomMap(view.mode === "whole");
+
+// Preserve the world point under the cursor or the midpoint of a pinch.
+function moveMap(factor, from, to) {
+  if (!live) return;
+  const {fit, ox, oy} = mapMetrics();
+  const before = fit * view.zoom;
+  from ??= {x:ox, y:oy};
+  to ??= from;
+  view.mode = "free";
+  view.zoom = Math.max(1, Math.min(maxZoom, view.zoom * factor));
+  const after = fit * view.zoom;
+  view.x += (from.x - ox) / before - (to.x - ox) / after;
+  view.y += (oy - from.y) / before - (oy - to.y) / after;
+  view.x = Math.max(-3900, Math.min(4200, view.x));
+  view.y = Math.max(-3800, Math.min(7500, view.y));
+  if (from.x !== to.x || from.y !== to.y) mapKey = null;
+  if (factor < 1 && view.zoom === 1) return zoomMap(false);
+  requestMap();
+}
+$("zoom-in").onclick = () => moveMap(1.6);
+$("zoom-out").onclick = () => moveMap(1/1.6);
+map.addEventListener("wheel", e => {
+  if (!live || !e.deltaY) return;
+  if (e.deltaY > 0 && view.mode === "whole" && !e.ctrlKey) return;
+  e.preventDefault();
+  const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? map.clientHeight : 1);
+  moveMap(Math.exp(Math.max(-1, Math.min(1, -delta * .0035))), {x:e.offsetX, y:e.offsetY});
+}, {passive:false});
+map.onkeydown = e => {
+  const shifts = {ArrowLeft:[60,0], ArrowRight:[-60,0], ArrowUp:[0,60], ArrowDown:[0,-60]};
+  if (e.key === "+" || e.key === "=") moveMap(1.6);
+  else if (e.key === "-") moveMap(1/1.6);
+  else if (e.key === "Home") zoomMap(false);
+  else if (Object.hasOwn(shifts, e.key)) {
+    const [x,y] = shifts[e.key];
+    moveMap(1, {x:0,y:0}, {x,y});
+  } else return;
+  e.preventDefault();
+};
 function closestMarker(e) {
   let nearest = null, best = e.pointerType === "touch" ? 16 : 10;
   for (const point of markers) {
@@ -265,53 +331,99 @@ function closestMarker(e) {
   }
   return nearest;
 }
-$("map").onpointermove = e => {
-  const key = closestMarker(e);
-  $("map").classList.toggle("pointing", !!key);
-  $("map").title = key ? "#" + key + " · " + plan.stations[key][0] + " · " + stationInfo(key) : "";
+const pointers = new Map();
+let tap = null;
+function gesture() {
+  const [a,b] = pointers.values();
+  return b ? {x:(a.x+b.x)/2, y:(a.y+b.y)/2, span:Math.max(1, Math.hypot(b.x-a.x,b.y-a.y))}
+           : {x:a.x, y:a.y, span:1};
+}
+map.onpointerdown = e => {
+  if (!live || e.button !== 0 || pointers.size >= 2) return;
+  map.setPointerCapture(e.pointerId);
+  const point = {x:e.offsetX, y:e.offsetY};
+  pointers.set(e.pointerId, point);
+  tap = pointers.size === 1 ? point : null;
+  map.title = "";
 };
-$("map").onclick = e => {
-  const key = closestMarker(e);
-  if (key) zoomMap(true, key);
+map.onpointermove = e => {
+  if (!pointers.has(e.pointerId)) {
+    const key = closestMarker(e);
+    map.classList.toggle("pointing", !!key);
+    map.title = key ? "#" + key + " · " + plan.stations[key][0] + " · " + stationInfo(key) : "";
+    return;
+  }
+  if (tap && Math.hypot(e.offsetX-tap.x, e.offsetY-tap.y) < 4) return;
+  tap = null;
+  map.classList.add("dragging");
+  const before = gesture();
+  pointers.set(e.pointerId, {x:e.offsetX, y:e.offsetY});
+  const after = gesture();
+  moveMap(after.span / before.span, before, after);
 };
+map.onpointerup = map.onpointercancel = map.onlostpointercapture = e => {
+  if (!pointers.delete(e.pointerId)) return;
+  if (!pointers.size) map.classList.remove("dragging");
+  if (tap && e.type === "pointerup") {
+    const key = closestMarker(e);
+    if (key) zoomMap(true, key);
+    else if (mapKey) { mapKey = null; requestMap(); }
+  }
+  tap = null;
+};
+
+// Build the static paths once. The canvas transform handles every subsequent pan.
+function mapPath(routes) {
+  const path = new Path2D();
+  for (const line of routes) {
+    if (!line.length) continue;
+    path.moveTo(line[0][0], line[0][1]);
+    for (let i=1;i<line.length;i++) path.lineTo(line[i][0],line[i][1]);
+  }
+  return path;
+}
 
 function drawMap() {
   if (!live || !plan) return;
-  const canvas = $("map"), ctx = canvas.getContext("2d");
-  const w = canvas.clientWidth, h = canvas.clientHeight, ratio = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(w * ratio);
-  canvas.height = Math.round(h * ratio);
-  ctx.scale(ratio, ratio);
+  const {w, h, fit, ox, oy} = mapMetrics();
+  if (!w || !h) return;
+  const ctx = map.getContext("2d"), ratio = Math.min(window.devicePixelRatio || 1, 2);
+  if (map.width !== Math.round(w * ratio)) map.width = Math.round(w * ratio);
+  if (map.height !== Math.round(h * ratio)) map.height = Math.round(h * ratio);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, w, h);
   const station = plan.stations[mapKey || live.current || live.ids[0]];
+  if (view.mode === "follow" && station) {
+    view.x = station[2];
+    view.y = station[3];
+  }
+  const whole = view.mode === "whole";
+  $("zoom").disabled = whole && !station;
+  $("zoom").setAttribute("aria-pressed", String(!whole));
+  $("zoom").querySelector("span").textContent = whole ? "Follow station" : "Whole map";
+  $("zoom-in").disabled = view.zoom >= maxZoom;
+  $("zoom-out").disabled = view.zoom <= 1;
   $("map-detail").hidden = !mapKey;
   if (mapKey) {
     $("map-link").href = link(mapKey);
     $("map-link").querySelector("span").textContent = "#" + mapKey + " · " + station[0];
-    text("map-info", stationInfo(mapKey));
+    text("map-info", stationInfo(mapKey, true));
   }
-  const zoomed = focus && station;
-  const scale = zoomed ? Math.min(w / 440, (h - 42) / 280) : Math.min((w - 20) / 7900, (h - 49) / 11100);
-  const center = zoomed ? [station[2],station[3]] : [180,1780];
-  const X = x => w / 2 + (x-center[0]) * scale;
-  const Y = y => (h-30) / 2 - (y-center[1]) * scale;
-  function paths(routes) {
-    ctx.beginPath();
-    for (const line of routes) {
-      if (!line.length) continue;
-      ctx.moveTo(X(line[0][0]),Y(line[0][1]));
-      for (let i=1;i<line.length;i++) ctx.lineTo(X(line[i][0]), Y(line[i][1]));
-    }
-  }
-  paths(plan.land);
+  const scale = fit * view.zoom, zoomed = scale > .32;
+  const X = x => ox + (x-view.x)*scale;
+  const Y = y => oy - (y-view.y)*scale;
+  ctx.save();
+  ctx.translate(X(0), Y(0));
+  ctx.scale(scale, -scale);
   ctx.fillStyle = "#20464a";
-  ctx.fill("evenodd");
+  ctx.fill(land, "evenodd");
   ctx.strokeStyle = "#416269";
-  ctx.lineWidth = .9;
-  ctx.stroke();
-  paths(plan.roads);
+  ctx.lineWidth = .9 / scale;
+  ctx.stroke(land);
   ctx.strokeStyle = zoomed ? "#638084" : "#526f76";
-  ctx.lineWidth = zoomed ? 2.6 : .75;
-  ctx.stroke();
+  ctx.lineWidth = Math.max(.75, Math.min(3, 4 * scale)) / scale;
+  ctx.stroke(roads);
+  ctx.restore();
   function points(keys,color,r) {
     ctx.fillStyle = color;
     ctx.beginPath();
@@ -325,9 +437,36 @@ function drawMap() {
     }
     ctx.fill();
   }
-  points(Object.keys(plan.stations),colors.planned,zoomed ? 3.8 : .62);
-  points(live.ids,colors.verified,zoomed ? 4.8 : 1.7);
-  points(live.retries,colors.retry,zoomed ? 4.8 : 1.9);
+  const dot = Math.min(3.8, .55 + 5 * scale);
+  points(planned,colors.planned,dot);
+  points(live.ids,colors.verified,dot + 1);
+  points(live.retries,colors.retry,dot + 1.2);
+  const radius = live.regions?.radius_m * scale;
+  function drawZones() {
+    if (!radius) return;
+    const rings = new Path2D();
+    for (const key of live.regions.centers) {
+      const s = plan.stations[key], x = X(s[2]), y = Y(s[3]);
+      rings.moveTo(x+radius, y);
+      rings.arc(x, y, radius, 0, 2*Math.PI);
+    }
+    ctx.save();
+    // One fill keeps overlapping circles from obscuring the stations below.
+    ctx.fillStyle = "#ffb57522";
+    ctx.fill(rings);
+    ctx.strokeStyle = "#ffb575cf";
+    ctx.lineWidth = radius < 7 ? 1.3 : 1.5;
+    ctx.stroke(rings);
+    if (mapKey && live.regions.centers.includes(mapKey)) {
+      ctx.beginPath();
+      ctx.arc(X(station[2]), Y(station[3]), radius, 0, Math.PI*2);
+      ctx.strokeStyle = "#ffdb94";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (radius > 7) drawZones();
   if (live.current) {
     points([live.current],"#ffda5060",13);
     points([live.current],"#122825",7.2);
@@ -382,11 +521,16 @@ function drawMap() {
     ctx.stroke();
   }
   ctx.restore();
-  const units = zoomed ? 50 : 2000;
+  if (radius <= 7) drawZones();
+  const units = [5000,2000,1000,500,200,100,50,20,10,5,2,1].find(m => m*scale <= 74);
+  ctx.fillStyle = "#0a222cdb";
+  ctx.beginPath();
+  ctx.roundRect(8, h-72, 12 + Math.max(28, units*scale), 30, 5);
+  ctx.fill();
   ctx.lineWidth = 1;
-  ctx.strokeStyle = ctx.fillStyle = "#bad6da";
+  ctx.strokeStyle = ctx.fillStyle = "#d8eeee";
   ctx.font = "11px Segoe UI, sans-serif";
-  ctx.fillText(zoomed ? "50 m" : "2 km",14,h-57);
+  ctx.fillText(units >= 1000 ? units/1000 + " km" : units + " m",14,h-57);
   ctx.beginPath();
   ctx.moveTo(14,h-51);
   ctx.lineTo(14,h-47);

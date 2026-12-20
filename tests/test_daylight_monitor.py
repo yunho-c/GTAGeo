@@ -46,6 +46,20 @@ class RegionalStatusTests(unittest.TestCase):
         snapshot = self.snapshot("00001")
         self.assertTrue(snapshot["previous"])
         self.assertEqual(snapshot["validation"], [])
+        self.assertEqual(snapshot["centers"], [])
+        self.assertIsNone(snapshot["radius_m"])
+
+    def test_only_dispatcher_triggers_receive_circles(self):
+        self.selection.update(centers=["station-00001/daylight"], radius_xy_m=100.0)
+        self.path.write_text(json.dumps(self.selection))
+        snapshot = self.snapshot("00001")
+        self.assertEqual(snapshot["centers"], ["00001"])
+        self.assertEqual(snapshot["radius_m"], 100.0)
+        self.assertEqual(snapshot["deferred"], ["00002", "00003"])
+        self.selection["radius_xy_m"] = -1
+        self.path.write_text(json.dumps(self.selection))
+        self.assertEqual(self.snapshot()["centers"], [])
+        self.assertEqual(len(self.snapshot()["crashes"]), 2)
 
     def test_missing_or_malformed_is_distinct_from_empty(self):
         self.assertIsNone(self.snapshot())
