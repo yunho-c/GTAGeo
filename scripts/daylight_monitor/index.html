@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#103830">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/monitor.css">
+  <title>Daylight capture · GTA Street View</title>
+  <script src="/monitor.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6h12v12"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-1 5M20 5v6h-6"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19L19 5"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 0 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap">
+      <div class="brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" stroke-width="1.7"/><path d="m23 8-4 11-11 5 5-12Z" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="2" fill="#103830" stroke="none"/></svg>GTA Street View</div>
+      <span class="host">O16W</span>
+      <a id="planner" target="_blank" rel="noreferrer" href="http://g14w.tail0f620.ts.net:8787/planner?plan=all">Station planner <svg><use href="#external"/></svg></a>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="title">
+      <h1>Daylight capture</h1><span class="state" id="state" role="status">Connecting</span>
+      <button class="refresh" id="reload" title="Refresh now" aria-label="Refresh now"><svg><use href="#refresh"/></svg><span id="sync">Connecting…</span></button>
+    </div>
+    <p id="warning" role="alert" hidden></p>
+    <section class="card stats" aria-label="Capture progress">
+      <div class="totals">
+        <div class="between"><h2>Verified stations</h2><strong id="pct">—</strong></div>
+        <div class="value"><b id="done">—</b> <span id="total"></span></div>
+        <progress id="overall" max="1" value="0" aria-label="Overall progress"></progress>
+        <div id="remaining" class="sub">Loading plan…</div>
+      </div>
+      <div><h2>Capture rate</h2><div class="value"><b id="rate">—</b> <span>/ hr</span></div><div class="sub" id="window"></div></div>
+      <div><h2>Est. time left</h2><div class="value"><b id="eta">—</b></div><div class="sub" id="forecast"></div></div>
+      <div><h2>Archive size</h2><div class="value"><b id="size">—</b> <span>GiB</span></div><div class="sub" id="space"></div></div>
+    </section>
+    <div class="media">
+      <section class="card photo">
+        <div class="bar"><h2 id="photo-label">Latest verified panorama</h2><span class="sun"><svg><use href="#sun"/></svg>11:00 · Extra sunny</span></div>
+        <button id="preview" aria-label="Expand verified panorama" disabled>
+          <img id="panorama" alt="" hidden>
+          <span id="image-message">Waiting for a verified station</span>
+          <span class="enlarge"><svg><use href="#expand"/></svg></span>
+          <span class="caption"><strong id="photo-road"></strong><span id="photo-time"></span></span>
+        </button>
+        <div class="bar film">
+          <button id="older" title="Previous capture" aria-label="Previous capture" disabled><svg class="back"><use href="#arrow"/></svg></button>
+          <button id="newer" title="Next capture" aria-label="Next capture" disabled><svg><use href="#arrow"/></svg></button>
+          <button id="latest" disabled>Latest</button>
+          <a class="end" id="photo-link" target="_blank" rel="noreferrer">View station <svg><use href="#external"/></svg></a>
+        </div>
+      </section>
+      <section class="card geo">
+        <div class="bar"><h2>Capture map</h2><button id="zoom" aria-pressed="false" disabled><svg><use href="#pin"/></svg><span>Follow station</span></button></div>
+        <div class="map-wrap"><canvas id="map" aria-label="GTA road network and planned, verified, retry and current stations"></canvas>
+          <div class="legend"><span>Planned</span><span>Verified</span><span>Retry</span><span>Current</span></div>
+        </div>
+        <div class="bar location"><svg><use href="#pin"/></svg><div><div class="sub" id="current-label">Current station</div><a id="current-road" target="_blank" rel="noreferrer">—</a></div>
+          <div class="end"><div class="sub">Batch verified</div><b id="batch">—</b></div>
+        </div>
+      </section>
+    </div>
+    <div class="bottom">
+      <section class="card phases"><h2>Collection phases</h2>
+        <div id="phases"></div>
+      </section>
+      <section class="card history">
+        <div class="between"><h2>Last hour</h2><span class="sub" id="hour"></span></div>
+        <div id="bars" role="group" aria-label="Verified stations in five-minute intervals"></div>
+        <div class="between sub"><span>60 min ago</span><span id="bar-info">5 min intervals</span><span>Now</span></div>
+      </section>
+      <section class="card quality"><h2>Quality checks</h2>
+        <button data-list="retries" disabled><span>Pending retries</span><b>—</b><svg><use href="#arrow"/></svg></button>
+        <button data-list="reviews" disabled><span>Flagged for review</span><b>—</b><svg><use href="#arrow"/></svg></button>
+        <button data-list="errors" disabled><span>Unresolved errors</span><b>—</b><svg><use href="#arrow"/></svg></button>
+      </section>
+    </div>
+    <footer><span id="since"></span><span>RGB + metric range · Refreshes every 10 s</span></footer>
+  </main>
+  <dialog id="viewer">
+    <div class="bar"><h2 id="viewer-title"></h2><button aria-label="Close panorama" data-close><svg><use href="#cross"/></svg></button></div>
+    <img id="full" alt="Full panoramic frame">
+  </dialog>
+  <dialog id="issues">
+    <div class="bar"><h2 id="issue-title"></h2><button aria-label="Close station list" data-close><svg><use href="#cross"/></svg></button></div>
+    <p id="issue-note" class="sub"></p><div id="issue-list"></div>
+  </dialog>
+</body>
+</html>
