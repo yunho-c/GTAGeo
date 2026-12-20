@@ -1,0 +1,163 @@
+--- a/mod/DataGenerator.cs
++++ b/mod/DataGenerator.cs
+@@ -379,7 +379,7 @@
+             Function.Call(Hash.RENDER_SCRIPT_CAMS, false, false, 0, true, false);
+         }
+
+-        public static void TeleportPlayer(Vector3 newPosition, Location location, GameState gameState = null)
++        public static void TeleportPlayer(Vector3 newPosition, Location location, GameState gameState = null, Action afterTeleport = null)
+         {
+             // Calculate the z-coordinate if it's unknown
+             if (newPosition.Z == 0f)
+@@ -423,8 +423,12 @@
+             // Update the location
+             if (location != null) location.Position = newPosition;
+
+-            // Wait for the lighting to adjust
+-            Script.Wait(GlobalConfig.Config.Generation.WaitAfterChange);
++            // The native teleport and noclip restoration have completed. Both the world
++            // and the actual first camera receive the whole lighting wait below.
++            afterTeleport?.Invoke();
++
++            // Only the prepared static ground panorama changes its hold.
++            Script.Wait(afterTeleport == null ? GlobalConfig.Config.Generation.WaitAfterChange : 1000);
+         }
+
+         public static float ClosestObjectToCamera(Vector3 cameraPosition, Vector3 cameraRotation)
+@@ -1158,7 +1162,36 @@
+             return true;
+         }
+
+-        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true, int? turnSettleMs = null, ReplayWindow pending = null, bool directRgb = false, bool depthFace = false)
++        // A failed teleport, drain, cleanup or capture must release the scripted camera.
++        private sealed class FirstView : IDisposable
++        {
++            public Camera Active { get; private set; }
++            public long StartTick, HoldEnd, Drained, Frozen, Request;
++            public void Save(string name)
++            {
++                if (Request == 0) return;
++                string line = string.Join("\t", name, System.Diagnostics.Stopwatch.Frequency,
++                    StartTick, HoldEnd, Drained, Frozen, Request);
++                File.AppendAllText(Path.Combine(GlobalConfig.Config.Paths.Data, "freeze-timing.tsv"),
++                    line + Environment.NewLine);
++            }
++
++            public void Start(Vector3 center)
++            {
++                Rotation r = GlobalConfig.Config.PanoramaRotations[0];
++                Active = GameData.CreateCamera(center, new Vector3(r.X, r.Y, r.Z), 90f);
++                StartTick = System.Diagnostics.Stopwatch.GetTimestamp();
++            }
++
++            public void Dispose()
++            {
++                Camera old = Active;
++                Active = null;
++                if (old != null) GameData.DeleteCamera(old);
++            }
++        }
++
++        private static void RenderSingleView(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPosition, Vector3? cameraRotation, float? fov, bool waitForDepth = true, bool waitForStencil = true, int? turnSettleMs = null, ReplayWindow pending = null, bool directRgb = false, bool depthFace = false, FirstView prepared = null)
+         {
+             // Create the directory for the data if it doesn't exist yet
+             Directory.CreateDirectory(dataPath);
+@@ -1169,11 +1202,15 @@
+             if (fov == null) fov = GameData.GetCameraFOV(null);
+
+             // Create a new camera
+-            Camera camera = GameData.CreateCamera(cameraPosition.Value, cameraRotation.Value, fov.Value);
++            Camera camera = prepared == null
++                ? GameData.CreateCamera(cameraPosition.Value, cameraRotation.Value, fov.Value)
++                : prepared.Active ?? throw new InvalidOperationException("First camera is missing.");
+
+             try
+             {
+-                if (turnSettleMs.HasValue)
++                if (prepared != null)
++                    WaitForPanoramaTurn(cameraRotation.Value, 0); // Confirm three aligned frames after the full settle.
++                else if (turnSettleMs.HasValue)
+                     WaitForPanoramaTurn(cameraRotation.Value, turnSettleMs.Value);
+                 else
+                     Script.Wait(GlobalConfig.Config.Generation.WaitAfterChange);
+@@ -1181,6 +1218,7 @@
+                 // Trigger the frame capture using RenderDoc
+                 string path = Path.Combine(dataPath, fileName);
+                 pending?.WaitForSlot();
++                if (prepared != null) prepared.Request = System.Diagnostics.Stopwatch.GetTimestamp();
+                 string depthMode = GlobalConfig.Config.Generation.DirectDepthMode;
+                 bool directDepth = depthFace && depthMode != "off";
+                 if ((directRgb || directDepth) && CaptureDirectFrame(path, camera, pending, directDepth,
+@@ -1232,12 +1270,12 @@
+             }
+             finally
+             {
+-                // Delete the camera
+-                GameData.DeleteCamera(camera);
+-            }
+-        }
+-
+-        private static void RenderPanoramaViews(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPositionOrNull, ReplayWindow pending)
++                if (prepared != null) prepared.Dispose();
++                else GameData.DeleteCamera(camera);
++            }
++        }
++
++        private static void RenderPanoramaViews(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? cameraPositionOrNull, ReplayWindow pending, FirstView first = null)
+         {
+             // Get the current camera position if not given as parameter
+             Vector3 cameraPosition = cameraPositionOrNull ?? GameData.GetCameraPosition(null);
+@@ -1258,10 +1296,11 @@
+                 bool waitForDepthStencil = i < 6;
+                 int? turnSettleMs = i == 0 ? null : GlobalConfig.Config.Generation.PanoramaTurnSettleMs;
+                 bool directRgb = !waitForDepthStencil && GlobalConfig.Config.Generation.DirectPanoramaRgb;
+-                RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil, turnSettleMs, pending, directRgb, waitForDepthStencil);
++                RenderSingleView(renderDoc, metadataLogger, dataPath, fileName + heading, cameraPosition, cameraRotation, 90f, waitForDepthStencil, waitForDepthStencil, turnSettleMs, pending, directRgb, waitForDepthStencil, i == 0 ? first : null);
+                 StaticSceneGuard.AfterView();
+             }
+             StaticSceneGuard.FinishStation(dataPath, fileName);
++            if (first != null) first.Save(fileName);
+         }
+
+         private static void RenderDroneViews(RenderDoc renderDoc, MetadataLogger metadataLogger, string dataPath, string fileName, Vector3? buildingPositionOrNull)
+@@ -1558,6 +1597,7 @@
+                     if (location == LocationOption.MapBased) fileName = string.Format("{0}_{1:D7}", renderTargets.Locations[i].Setting.ToFileString(), i);
+
+                     if (groundView != GroundViewOption.None)
++                    using (var first = new FirstView())
+                     {
+                         // Set the time and weather
+                         if (mapPanorama && GlobalConfig.Config.Generation.StaticScene) StaticSceneGuard.BeginStation();
+@@ -1569,7 +1609,12 @@
+                         Vector3 randomRotation = new Vector3(0f, 0f, 0f);
+                         if (location == LocationOption.MapBased)
+                         {
+-                            GameData.TeleportPlayer(renderTargets.Locations[i].Position, renderTargets.Locations[i], gameState);
++                            Vector3? center = staticGround ? conditions.CameraCenter(fileName) : null;
++                            Action activate = null;
++                            if (center.HasValue)
++                                activate = () => first.Start(center.Value);
++                            GameData.TeleportPlayer(renderTargets.Locations[i].Position, renderTargets.Locations[i], gameState, activate);
++                            if (first.Active != null) first.HoldEnd = System.Diagnostics.Stopwatch.GetTimestamp();
+                             groundToRestore = null;
+                         }
+                         else if (location == LocationOption.Random) randomRotation = GameData.TeleportPlayerRandom(gameState);
+@@ -1591,15 +1636,17 @@
+                                 throw;
+                             }
+                         }
++                        if (first.Active != null) first.Drained = System.Diagnostics.Stopwatch.GetTimestamp();
+                         StaticSceneGuard.AfterTeleport();
+                         // Enable scene freeze
+                         gameState.EnableFreeze();
++                        if (first.Active != null) first.Frozen = System.Diagnostics.Stopwatch.GetTimestamp();
+
+                         try
+                         {
+                             // Render all views
+                             if (groundView == GroundViewOption.Panorama)
+-                                RenderPanoramaViews(renderDoc, metadataLogger, dataPathGroundView, fileName, conditions?.CameraCenter(fileName), pending);
++                                RenderPanoramaViews(renderDoc, metadataLogger, dataPathGroundView, fileName, conditions?.CameraCenter(fileName), pending, first.Active == null ? null : first);
+                             else if (groundView == GroundViewOption.Drone)
+                                 RenderDroneViews(renderDoc, metadataLogger, dataPathGroundView, fileName, null);
+                             else if (groundView == GroundViewOption.SingleView && location == LocationOption.MapBased)
