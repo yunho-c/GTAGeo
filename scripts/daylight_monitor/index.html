@@ -61,11 +61,16 @@
       </section>
       <section class="card geo">
         <div class="bar"><h2>Capture map</h2><button id="zoom" aria-pressed="false" disabled><svg><use href="#pin"/></svg><span>Follow station</span></button></div>
-        <div class="map-wrap"><canvas id="map" aria-label="GTA road network and planned, verified, retry and current stations"></canvas>
+        <div class="map-counts">
+          <button data-list="crashes" disabled><svg class="crash-icon"><use href="#cross"/></svg><span>Crash sites</span><b>—</b><svg><use href="#arrow"/></svg></button>
+          <button data-list="deferred" disabled><i aria-hidden="true"></i><span>Queued for recovery</span><b>—</b><svg><use href="#arrow"/></svg></button>
+        </div>
+        <div class="map-wrap"><canvas id="map" aria-label="Road network with planned, verified, retry and current stations. Pink crosses mark crash sites and purple diamonds mark stations queued for recovery."></canvas>
           <div class="legend"><span>Planned</span><span>Verified</span><span>Retry</span><span>Current</span></div>
+          <div id="map-detail" hidden><a id="map-link" target="_blank" rel="noreferrer"><span></span><svg><use href="#external"/></svg></a><span id="map-info"></span></div>
         </div>
         <div class="bar location"><svg><use href="#pin"/></svg><div><div class="sub" id="current-label">Current station</div><a id="current-road" target="_blank" rel="noreferrer">—</a></div>
-          <div class="end"><div class="sub">Batch verified</div><b id="batch">—</b></div>
+          <div class="end"><div class="sub" id="batch-label">Batch verified</div><b id="batch">—</b></div>
         </div>
       </section>
     </div>

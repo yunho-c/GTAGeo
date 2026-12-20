@@ -19,6 +19,9 @@ The launcher reuses a running instance. It defaults to the neighboring GTAGeo-O1
 - The total comes from the recorder's archived station count. The map and phase counts use unique verification events. Retried stations leave the pending list when verification succeeds. The 64 pilot stations are part of the 18,563 total.
 - The rate uses up to 60 minutes of wall time, including delays. The ETA appears after ten minutes and at least ten verifications. It estimates time to archive the remaining stations and excludes the final checksum pass.
 - The last hour chart shows five-minute counts. Hover over a bar for its count. Follow station zooms to the active station, or the last verified location when idle.
+- Pink crosses mark distinct crash sites, including sites verified later. Purple diamonds mark stations still queued for recovery. A cross over a diamond means both apply. The two counts can overlap.
+- Click a marker to inspect its surroundings. Either count opens a station list. Choose **Map** to locate a station or its road name to open the G14W planner. **Whole map** returns to the island view.
+- The dispatcher updates `regions.json` at batch selection. New crash locations appear with its next update. The monitor removes verified stations from the recovery count during the batch, including stations deferred for validation. A dash means the selection is unavailable.
 - The arrows browse the 16 most recent verified panoramas. Latest resumes automatic updates. Station links open the G14W planner and require access to that machine.
 - Final readback progress updates in groups of 500. Completion requires the recorder's `expansion-complete.json` to confirm the entire plan. Quality flags can remain after verification.
 

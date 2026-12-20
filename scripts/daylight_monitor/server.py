@@ -15,6 +15,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+if os.name == "nt":
+    from pywintypes import error as WindowsReadError
+else:
+    WindowsReadError = OSError
+
 HERE = Path(__file__).resolve().parent
 OPS = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "GTAGeo"
 MAP_DIR = HERE.parents[1] / "data" / "planner-preview-20261218"
@@ -50,6 +55,36 @@ def encode(value):
 def sid(key):
     m = re.fullmatch(r"station-(\d+)(?:/daylight)?", key or "")
     return m[1] if m else None
+
+
+def regional_status(root, stations, verified, info):
+    """Read the dispatcher's last selection, minus receipts gained in this batch."""
+    path = root / "regions.json"
+    if not path.exists():
+        return None
+    try:
+        data = read(path)
+
+        def key(name):
+            value = sid(name)
+            if value not in stations:
+                raise ValueError("Unknown regional station")
+            return value
+
+        crashes = {key(k): n for k, n in data["crashes"].items()}
+        if any(type(n) is not int or n < 1 for n in crashes.values()):
+            raise ValueError("Invalid crash count")
+        deferred = {key(k) for k in data["deferred"]}
+        deferred.difference_update(verified)
+        if info["archived"] == info["requested"]:
+            deferred.clear()
+        validation = {key(k) for k in data.get("validation_deferred", [])}
+        return dict(crashes=crashes, deferred=sorted(deferred),
+                    validation=sorted(validation & deferred), phase=data["phase"],
+                    previous=data["controller"] != info["pid"])
+    except (KeyError, ValueError, AttributeError, TypeError, OSError, WindowsReadError):
+        # An unavailable optional overlay must not take the whole dashboard offline.
+        return None
 
 
 class Tail:
@@ -187,6 +222,7 @@ class Monitor:
             current=current, total=total, done=done, ids=latest, bins=bins, rate=rate,
             eta=eta, window=window, free=free, size=info["archived_bytes"],
             retries=pending, reviews=sorted(reviews), errors=errors, readback=self.readback,
+            regions=regional_status(self.root, self.stations, self.verified, info),
             stopping=(self.root / "stop-after-batch").exists() and active,
             recent=[[k, self.verified[k][0]] for k in latest[:16]],
             phases=Counter(self.stations[k][1] for k in latest),

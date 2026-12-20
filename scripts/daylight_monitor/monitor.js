@@ -7,10 +7,12 @@ const shortTime = t => stamp(t, {hour:"numeric", minute:"2-digit", second:"2-dig
 const dayTime = t => stamp(t, {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
 const link = key => $("planner").href + "&station=" + encodeURIComponent(plan.stations[key][4]);
 const phaseNames = {pilot:"Pilot", regional:"Regional", infill:"Road infill"};
-const colors = {planned:"#7894a0", verified:"#63e8b6", retry:"#ff9666", current:"#ffe274"};
+const colors = {planned:"#7894a0", verified:"#63e8b6", retry:"#ff9666", current:"#ffe274",
+                crash:"#ff8290", deferred:"#c9a0ff"};
 let plan, live, inspecting = null, shown = null, loading = false, focus = false, fetching = null;
 const counts = {};
 let mouseBin = -1;
+let mapKey = null, markers = [];
 
 function duration(seconds) {
   const minutes = Math.round(seconds / 60);
@@ -86,9 +88,10 @@ function rollup(s) {
   });
   barInfo();
   for (const button of document.querySelectorAll("[data-list]")) {
-    const n = Object.keys(s[button.dataset.list]).length;
+    const list = issueRows(button.dataset.list);
+    const n = list?.length;
     button.disabled = !n;
-    button.querySelector("b").textContent = fmt(n);
+    button.querySelector("b").textContent = n == null ? "—" : fmt(n);
   }
 }
 function status(label, tone, warning) {
@@ -104,6 +107,8 @@ function render(s) {
   if (s.stale) msgs.push("Recorder last updated " + dayTime(s.updated) + ". Showing its last snapshot.");
   if (s.stopping) msgs.push("A pause is scheduled after this batch.");
   if (s.free == null) msgs.push("Archive drive unavailable. Previews may be missing.");
+  if (!s.regions) msgs.push("Crash and recovery data unavailable.");
+  else if (s.regions.previous) msgs.push("Showing crash and recovery data from the previous dispatcher.");
   if (Math.abs(s.done - s.ids.length) > 1) msgs.push("Phase and map totals are catching up with the recorder.");
   if (s.state === "unresolved pairs need review") msgs.push("The recorder has exhausted retries. Inspect unresolved errors below.");
   status(s.stale ? "Stale" : s.state[0].toUpperCase() + s.state.slice(1),
@@ -116,7 +121,8 @@ function render(s) {
   if (loc) $("current-road").href = link(s.current);
   else $("current-road").removeAttribute("href");
   text("batch", s.batch.total ? s.batch.done + " / " + s.batch.total : "—");
-  $("zoom").disabled = !s.current && !s.ids.length;
+  text("batch-label", s.regions?.phase === "recovery" ? "Recovery batch" : "Batch verified");
+  $("zoom").disabled = !focus && !s.current && !s.ids.length;
   drawMap();
   showPhoto();
 }
@@ -176,12 +182,30 @@ $("preview").onclick = () => {
   $("viewer").showModal();
 };
 for (const btn of document.querySelectorAll("[data-close]")) btn.onclick = () => btn.closest("dialog").close();
+function issueRows(kind) {
+  if (kind === "crashes") return live.regions && Object.keys(live.regions.crashes).sort();
+  if (kind === "deferred") return live.regions?.deferred;
+  return kind === "errors" ? Object.keys(live.errors) : live[kind];
+}
+function stationInfo(key) {
+  const info = [];
+  const n = live.regions?.crashes[key];
+  if (n) info.push(fmt(n) + (n === 1 ? " crash" : " crashes"));
+  if (live.ids.includes(key)) info.push("Verified");
+  else if (live.regions?.deferred.includes(key)) {
+    info.push(live.regions.validation.includes(key) ? "Queued after validation" : "Queued for recovery");
+  } else if (live.regions) info.push("Awaiting verification");
+  if (live.current === key) info.push("Current");
+  return info.join(" · ");
+}
 for (const btn of document.querySelectorAll("[data-list]")) {
   btn.onclick = () => {
     const kind = btn.dataset.list;
-    const rows = kind === "errors" ? Object.keys(live.errors) : live[kind];
+    const rows = issueRows(kind);
     text("issue-title", btn.querySelector("span").textContent + " · " + fmt(rows.length));
     text("issue-note", {
+      crashes: "Recorded crash locations at the last dispatch. A station stays on this list after a successful retry.",
+      deferred: "The dispatcher revisits these stations after the main pass. Stations leave this list as their captures verify.",
       retries: "The recorder deferred these stations for another attempt after a stencil warning.",
       reviews: "These verified captures have quality flags. The final report also checks spacing, height and duplicate images.",
       errors: "These stations recorded errors and do not yet have a verification event."
@@ -196,17 +220,59 @@ for (const btn of document.querySelectorAll("[data-list]")) {
       a.href = link(key);
       a.textContent = "#" + key + " · " + plan.stations[key][0] +
         (kind === "errors" ? " · " + live.errors[key] + " attempts" : "");
+      let row = a;
+      if (kind === "crashes" || kind === "deferred") {
+        row = document.createElement("div");
+        row.className = "issue-row";
+        const label = document.createElement("span"), note = document.createElement("small");
+        label.textContent = a.textContent;
+        note.textContent = stationInfo(key);
+        label.append(note);
+        a.replaceChildren(label);
+        const locate = document.createElement("button");
+        locate.setAttribute("aria-label", "Show station " + key + " on map");
+        locate.append($("zoom").querySelector("svg").cloneNode(true), "Map");
+        locate.onclick = () => {
+          $("issues").close();
+          zoomMap(true, key);
+          $("zoom").focus({preventScroll:true});
+          $("map").scrollIntoView({block:"nearest"});
+        };
+        row.append(a, locate);
+      }
       a.append($("photo-link").querySelector("svg").cloneNode(true));
-      list.append(a);
+      list.append(row);
     }
     $("issues").showModal();
   };
 }
-$("zoom").onclick = () => {
-  focus = !focus;
+function zoomMap(zoomed, key = null) {
+  focus = zoomed;
+  mapKey = key;
   $("zoom").setAttribute("aria-pressed", String(focus));
   $("zoom").querySelector("span").textContent = focus ? "Whole map" : "Follow station";
   drawMap();
+}
+$("zoom").onclick = () => zoomMap(!focus);
+function closestMarker(e) {
+  let nearest = null, best = e.pointerType === "touch" ? 16 : 10;
+  for (const point of markers) {
+    const distance = Math.hypot(point.x - e.offsetX, point.y - e.offsetY);
+    if (distance <= best) {
+      best = distance;
+      nearest = point.key;
+    }
+  }
+  return nearest;
+}
+$("map").onpointermove = e => {
+  const key = closestMarker(e);
+  $("map").classList.toggle("pointing", !!key);
+  $("map").title = key ? "#" + key + " · " + plan.stations[key][0] + " · " + stationInfo(key) : "";
+};
+$("map").onclick = e => {
+  const key = closestMarker(e);
+  if (key) zoomMap(true, key);
 };
 
 function drawMap() {
@@ -216,7 +282,13 @@ function drawMap() {
   canvas.width = Math.round(w * ratio);
   canvas.height = Math.round(h * ratio);
   ctx.scale(ratio, ratio);
-  const station = plan.stations[live.current || live.ids[0]];
+  const station = plan.stations[mapKey || live.current || live.ids[0]];
+  $("map-detail").hidden = !mapKey;
+  if (mapKey) {
+    $("map-link").href = link(mapKey);
+    $("map-link").querySelector("span").textContent = "#" + mapKey + " · " + station[0];
+    text("map-info", stationInfo(mapKey));
+  }
   const zoomed = focus && station;
   const scale = zoomed ? Math.min(w / 440, (h - 42) / 280) : Math.min((w - 20) / 7900, (h - 49) / 11100);
   const center = zoomed ? [station[2],station[3]] : [180,1780];
@@ -261,6 +333,55 @@ function drawMap() {
     points([live.current],"#122825",7.2);
     points([live.current],colors.current,5);
   }
+  markers = [];
+  const queued = new Set(live.regions?.deferred);
+  const crashes = live.regions?.crashes || {};
+  for (const key of new Set([...queued, ...Object.keys(crashes)])) {
+    const s = plan.stations[key], x = X(s[2]), y = Y(s[3]);
+    if (x < -9 || x > w+9 || y < -9 || y > h+9) continue;
+    markers.push({key, x, y});
+  }
+  ctx.save();
+  ctx.lineJoin = ctx.lineCap = "round";
+  // All diamonds go down first, so a nearby queued station cannot hide a crash.
+  for (const {key, x, y} of markers) {
+    if (!queued.has(key)) continue;
+    const r = crashes[key] ? (zoomed ? 8 : 7) : (zoomed ? 6 : 4.5);
+    ctx.beginPath();
+    ctx.moveTo(x,y-r);
+    ctx.lineTo(x+r,y);
+    ctx.lineTo(x,y+r);
+    ctx.lineTo(x-r,y);
+    ctx.closePath();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#171737";
+    ctx.stroke();
+    ctx.fillStyle = colors.deferred;
+    ctx.fill();
+  }
+  for (const {key, x, y} of markers) {
+    if (!crashes[key]) continue;
+    const r = zoomed ? 4.3 : 3;
+    ctx.beginPath();
+    ctx.moveTo(x-r,y-r);
+    ctx.lineTo(x+r,y+r);
+    ctx.moveTo(x+r,y-r);
+    ctx.lineTo(x-r,y+r);
+    ctx.strokeStyle = "#231721";
+    ctx.lineWidth = zoomed ? 4.5 : 3.8;
+    ctx.stroke();
+    ctx.strokeStyle = colors.crash;
+    ctx.lineWidth = zoomed ? 2.6 : 2;
+    ctx.stroke();
+  }
+  if (mapKey) {
+    ctx.beginPath();
+    ctx.arc(X(station[2]), Y(station[3]), 10, 0, 2*Math.PI);
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  ctx.restore();
   const units = zoomed ? 50 : 2000;
   ctx.lineWidth = 1;
   ctx.strokeStyle = ctx.fillStyle = "#bad6da";

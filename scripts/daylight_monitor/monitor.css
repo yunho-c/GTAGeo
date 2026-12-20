@@ -59,6 +59,8 @@ progress::-moz-progress-bar { background: var(--mint); border-radius: 8px }
 .between,footer { justify-content: space-between; gap: 8px }
 .media { grid-template-columns: 1.65fr 1fr; margin: var(--gap) 0 }
 .media .card { display: grid; grid-template-rows: 54px clamp(250px,23vw,318px) 62px; overflow: hidden }
+.media .photo { grid-template-rows: 54px clamp(294px,23vw + 44px,362px) 62px }
+.media .geo { grid-template-rows: 54px 44px clamp(250px,23vw,318px) 62px }
 .bar { gap: 9px; padding: 0 20px; font-size: .88rem }
 .bar h2 { margin-right: auto }
 .sun { gap: 6px }
@@ -79,7 +81,18 @@ progress::-moz-progress-bar { background: var(--mint); border-radius: 8px }
 #latest { padding: 5px 11px }
 #latest:disabled { color: #176343; background: #e9f6ef; border-color: transparent }
 .map-wrap { min-width: 0; position: relative; background: #102b32; overflow: hidden }
+.map-counts { display: grid; grid-template-columns: 43fr 57fr; background: #102b32; align-items: center; padding: 0 8px; gap: 4px }
+.map-counts button { background: #1c3c44; border: none; color: #effafa; font-size: .83rem; gap: 7px; padding: 4px 9px; min-height: 32px; font-weight: 500 }
+.map-counts button:enabled:hover { background: #31545c }
+.map-counts svg { width: 14px; height: 14px; color: #b9d7d8 }
+.map-counts b { font-size: .96rem; color: #d3b3ff }
+.map-counts .crash-icon,.map-counts [data-list=crashes] b { color: #ff8290; stroke-width: 3.6 }
+.map-counts i { display: block; width: 9px; height: 9px; transform: rotate(45deg); background: #c9a0ff; margin-right: 2px }
+#map-detail { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: #071e28ee; border: 1px solid #628084; color: #d3ebea; font-size: .8rem; border-radius: 8px; width: max-content; max-width: 96%; padding: 6px 13px; text-align: center }
+#map-link { display: flex; justify-content: center; color: white; font-size: .89rem }
+#map-link svg { width: 15px }
 #map { width: 100%; height: 100%; position: absolute; inset: 0 }
+#map.pointing { cursor: zoom-in }
 .legend { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); gap: 13px; border-radius: 6px; background: #0a222ce8; padding: 6px 10px; color: #f6fffd; font-size: .76rem }
 .legend span { gap: 5px }
 .legend span::before { background: #8ea7b4 }
@@ -120,6 +133,10 @@ dialog .bar { min-height: 58px; justify-content: space-between }
 #issue-list { overflow: auto; max-height: 62dvh }
 #issue-list a { padding: 12px 20px; border-top: 1px solid var(--line); display: flex; gap: 9px; font-size: .93rem }
 #issue-list svg { margin-left: auto }
+.issue-row { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-top: 1px solid var(--line) }
+#issue-list .issue-row a { border: 0; padding: 0; flex: 1; min-height: 40px }
+.issue-row small { display: block; font-weight: 450; margin-top: 3px; color: var(--muted) }
+.issue-row button { padding: 7px; font-size: .8rem; gap: 3px }
 @media (max-width: 950px) {
   :root { --gap: 12px }
   .stats { grid-template-columns: 1.3fr 1fr 1fr 1fr }
@@ -138,7 +155,7 @@ dialog .bar { min-height: 58px; justify-content: space-between }
   .stats>div:nth-child(3) { border: 0 }
   .media { grid-template-columns: 1fr }
   .media .card { grid-template-rows: 52px clamp(215px,44vw,315px) 58px }
-  .media .geo { grid-template-rows: 52px 295px 60px }
+  .media .geo { grid-template-rows: 52px 44px 295px 60px }
   .bottom { grid-template-columns: 1fr }
   .quality { display: block }
   .quality button+button { border-top: 1px solid var(--line) }
@@ -172,4 +189,9 @@ dialog .bar { min-height: 58px; justify-content: space-between }
   .stats h2 { font-size: .78rem }
   .value b { font-size: 1.28rem }
   .legend { font-size: .7rem }
+}
+@media (max-width: 1090px) {
+  .map-counts button { padding: 4px; gap: 5px; font-size: .78rem }
+  .map-counts button svg:last-child { display: none }
+  .map-counts b { font-size: .88rem }
 }
