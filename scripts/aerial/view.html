@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GTAGeo · Aerial pairs</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto; padding:2vh 3vw; max-width:1760px; color:#eff3f2; background:#111818;
+     font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,nav,footer,figcaption{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+header,footer,figcaption{justify-content:space-between}
+h1{font-size:1.4rem;font-weight:600;margin:.4rem 0}
+small{display:block;color:#83dcc7;font-size:11px;text-transform:uppercase;letter-spacing:.16em}
+nav{padding:.4rem 0}
+button,select{color:inherit;font:inherit;background:#223131;border:1px solid #425353;border-radius:6px;padding:.4rem .7rem;cursor:pointer}
+button:hover,select:hover{border-color:#83dcc7}
+main{display:grid;gap:14px;grid-template-columns:1fr 1fr}
+figure{margin:0;min-width:0}
+figcaption{padding:.65rem 0}
+span,p,footer{color:#b6c7c4;font-size:14px}
+.viewport{position:relative;overflow:hidden;background:#080d0d;touch-action:none;
+          width:100%;height:min(46vw,68vh);cursor:grab;border-radius:5px}
+.viewport:active{cursor:grabbing}
+img{position:absolute;max-width:none;user-select:none;pointer-events:none}
+footer{margin-top:1rem;padding:.65rem 0;border-top:1px solid #384644}
+strong,a{color:#8de3cc}
+@media(max-width:700px){main{grid-template-columns:1fr}.viewport{height:32vh}header{gap:0}nav{gap:.3rem}}
+</style>
+<header>
+  <div><small>GTAGeo / Nadir survey</small><h1>Matched aerial captures</h1></div>
+  <nav aria-label="Compare viewpoints">
+    <button id="prev" aria-label="Previous pose">←</button>
+    <select id="pose" aria-label="Pose"></select>
+    <button id="next" aria-label="Next pose">→</button>
+    <select id="scale" aria-label="Display scale">
+      <option value="0">Fit</option><option value="1">1×</option>
+      <option value="2" selected>2×</option><option value="4">4×</option>
+      <option value="8">8×</option>
+    </select>
+    <button id="reset">Recenter</button>
+  </nav>
+</header>
+<main>
+  <figure><figcaption><b>1024 × 1024</b><span id="first"></span></figcaption>
+    <div class="viewport"><img alt="1024 pixel aerial capture"></div></figure>
+  <figure><figcaption><b>2048 × 2048</b><span id="second"></span></figcaption>
+    <div class="viewport"><img alt="2048 pixel aerial capture"></div></figure>
+</main>
+<footer><strong id="result"></strong><span id="depth"></span><span id="details"></span><a href="comparison.csv">All measurements ↗</a></footer>
+<p>Drag either image to pan both. The scale is relative to 1024 pixels. At 2×, one 2048 pixel spans one CSS pixel.
+Edge widths measure the 10–90% brightness transition in 1024 pixel units. Depth steps span at least 3 m in both captures.
+Times include movement, settling and readback.</p>
+<script>
+const rows = /*ROWS*/[];
+const id = key => document.getElementById(key);
+const boxes = [...document.querySelectorAll(".viewport")];
+const pose = id("pose");
+let x = .5, y = .5, side, drag;
+function draw() {
+  const {clientWidth:w,clientHeight:h} = boxes[0];
+  side = Number(id("scale").value)*1024 || Math.min(w,h);
+  const clamp = (a,t)=>Math.max(t,Math.min(1-t,a));
+  x=clamp(x,Math.min(.5,w/(2*side)));
+  y=clamp(y,Math.min(.5,h/(2*side)));
+  for (const box of boxes) {
+    const img=box.firstElementChild;
+    img.style.width=side+'px';
+    img.style.left=Math.round(w/2-x*side)+'px';
+    img.style.top=Math.round(h/2-y*side)+'px';
+  }
+}
+function choose(index) {
+  pose.selectedIndex = (index + rows.length) % rows.length;
+  const row=rows[pose.selectedIndex];
+  const name="aerial_"+String(row.seq).padStart(7,"0");
+  [1024,2048].forEach((n,i)=>{
+    boxes[i].firstElementChild.src=n+"/"+name+"/rgb.jpg";
+    const width=row[i ? "edge_2048_in_1024_px" : "edge_1024_px"];
+    id(i ? "second":"first").textContent=(width ? width.toFixed(2)+" px edge  ·  ":"")+
+      (row["ms_"+n]/1000).toFixed(2)+" s";
+  });
+  id("result").textContent=row.edge_ratio ? row.edge_ratio.toFixed(2)+"× edge sharpness at 2048" : "Too few clean edges to estimate sharpness";
+  id("depth").textContent=row.depth_edge_ratio ? row.depth_edge_ratio.toFixed(2)+"× at "+row.depth_edges+" depth steps" : "";
+  id("details").textContent=row.edges+" matched edges  ·  "+Math.hypot(row.dx_px,row.dy_px).toFixed(2)+" px global shift";
+  draw();
+}
+for (const r of rows) pose.add(new Option(String(r.seq).padStart(2,"0")+" / "+r.zone+" / "+r.fov+"°"));
+for (const box of boxes) {
+  box.onpointerdown=e=>{box.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,x,y]};
+  box.onpointermove=e=>{
+    if(drag && box.hasPointerCapture(e.pointerId)) {
+      x=drag[2]-(e.clientX-drag[0])/side;
+      y=drag[3]-(e.clientY-drag[1])/side;
+      draw();
+    }
+  };
+  box.onlostpointercapture=()=>drag=null;
+}
+id("prev").onclick=()=>choose(pose.selectedIndex-1);
+id("next").onclick=()=>choose(pose.selectedIndex+1);
+pose.onchange=()=>choose(pose.selectedIndex);
+id("reset").onclick=()=>{x=y=.5;draw()};
+id("scale").onchange=draw;
+window.onresize=draw;
+choose(Math.max(0, rows.findIndex(r=>r.seq===27)));
+</script>
+</html>
