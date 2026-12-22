@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GTAGeo · Aerial atlas</title>
+<style>
+*{box-sizing:border-box}
+:root{font:14px/1.4 'Segoe UI',system-ui,sans-serif;--base:#102731;--panel:#fbfcf9;--ink:#173331;--accent:#166454;--muted:#617574}
+body{margin:0;background:var(--base);color:var(--ink);overflow:hidden}
+header,footer,.group,.brand,nav,.control,.ruler{display:flex;align-items:center}
+header{position:absolute;inset:0 0 auto;justify-content:space-between;background:var(--panel);gap:8px;height:64px;padding:0 22px;box-shadow:0 1px 6px #00151929}
+.brand{gap:13px;font-weight:600;font-size:18px;letter-spacing:-.5px}
+.brand small{border-left:1px solid #cbd5d0;padding-left:12px;font-size:14px;font-weight:400;letter-spacing:0}
+.brand svg{width:32px;height:32px}
+button,summary,select{font:inherit;color:inherit;background:transparent;cursor:pointer;border:none}
+button,summary{font-weight:500}
+button:hover,summary:hover,a:hover,select:hover{background:#e0ebe5}
+button:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #d8a452;outline-offset:1px}
+nav{border-radius:10px;padding:3px;gap:2px;background:#e8efeb}
+nav button{padding:7px 17px;border-radius:8px}
+nav button[aria-pressed=true]{color:white;background:var(--accent)}
+.group{gap:12px}
+details{position:relative}
+summary{list-style:none;padding:8px 12px;border:1px solid #cbd8d3;border-radius:9px}
+details div{position:absolute;background:var(--panel);top:45px;right:0;min-width:215px;padding:5px;border-radius:10px;box-shadow:0 8px 24px #0c222a44}
+a{display:block;padding:9px 12px;color:var(--ink);border-radius:6px;text-decoration:none}
+details small{display:block;color:var(--muted);font-weight:600;padding:8px 12px 3px;text-transform:uppercase;letter-spacing:1px}
+#view{position:absolute;inset:64px 0 38px;overflow:hidden;touch-action:none;user-select:none}
+canvas{width:100%;height:100%;cursor:grab;display:block;outline:none}
+canvas:active{cursor:grabbing}
+.control,.zoom,#legend{position:absolute;background:var(--panel);border-radius:10px;box-shadow:0 3px 15px #02172144}
+.control{top:18px;left:18px;padding:3px 9px;gap:4px}
+.control select{padding:8px 6px;border-radius:7px;font-weight:500}
+.zoom{right:18px;top:18px;display:grid;padding:3px}
+.zoom button{width:39px;height:39px;border-radius:8px;font-size:23px}
+#fit{font-size:20px}
+.north{text-align:center;line-height:1.2;font-size:11px;font-weight:700;border-bottom:1px solid #cbd5d0;padding:5px 0 9px}
+.north svg{display:block;margin:auto;width:23px}
+#legend{bottom:20px;left:18px;padding:12px 16px;font-size:12px;width:260px}
+#ramp{height:9px;border-radius:5px;margin:8px 0 3px}
+.labels{display:flex;justify-content:space-between;color:#456261}
+.ruler{position:absolute;right:20px;bottom:20px;flex-direction:column;color:white;font:12px Consolas,monospace;text-shadow:0 1px 3px #061519,0 0 4px #000;pointer-events:none}
+#line{height:7px;border:2px solid white;border-top:none;filter:drop-shadow(0 1px 2px #001820)}
+footer{position:absolute;bottom:0;inset-inline:0;height:38px;justify-content:space-between;padding:0 20px;background:#0b1e27;color:#c8dbdd;gap:8px;font-size:12px}
+#coords{font:13px Consolas,monospace;color:#fff}
+#divider{position:absolute;top:0;height:100%;width:28px;transform:translateX(-50%);cursor:ew-resize;touch-action:none}
+#divider:before{content:"";position:absolute;left:13px;width:2px;background:white;inset-block:0;box-shadow:0 0 4px #0006}
+#divider b{position:absolute;border-radius:24px;background:white;top:50%;left:50%;transform:translate(-50%,-50%);padding:7px 10px;font-size:19px;box-shadow:0 0 6px #132c3840}
+[hidden]{display:none!important}
+@media(max-width:900px){.brand small,.hint{display:none}nav button{padding:7px 10px}header{padding:0 12px}}
+@media(max-width:620px){header{height:98px;flex-wrap:wrap;align-content:center}#view{top:98px}nav{order:3;width:100%;justify-content:space-evenly}nav button{flex:auto}#legend{width:190px;bottom:16px;left:10px}.control{top:12px;left:10px}.zoom{top:12px;right:10px}footer{padding:0 9px}#coords{font-size:11px}.ruler{bottom:18px;right:10px}#unit{display:none}}
+</style>
+</head>
+<body>
+<div id="view">
+<canvas id="map" tabindex="0" aria-label="Map. Drag to pan. Zoom with the wheel, plus or minus keys. Home resets."></canvas>
+<div id="divider" hidden role="slider" tabindex="0" aria-label="Image comparison divider" aria-valuemin="0" aria-valuemax="100"><b>↔</b></div>
+<div class="control"><select id="jump" aria-label="Go to a location">
+<option value="" disabled selected>Jump to a place</option>
+<option value="all">Full survey</option>
+<option value="-80,-850,0.37">Downtown</option>
+<option value="-1216,-3136,0.18">Airport</option>
+<option value="1216,-2880,0.35">Container port</option>
+<option value="704,-1600,0.50">Flood channel</option>
+<option value="576,5696,0.17">Mount Chiliad</option>
+</select></div>
+<div class="zoom">
+<div class="north">N<svg viewBox="0 0 24 28" aria-hidden="true"><path d="M12 1 2 26 12 20Z" fill="#126154"/><path d="M12 1 22 26 12 20Z" fill="#83aa9f"/></svg></div>
+<button id="plus" title="Zoom in" aria-label="Zoom in">+</button><button id="minus" title="Zoom out" aria-label="Zoom out">−</button>
+<button id="fit" title="Full extent" aria-label="Full extent">⛶</button></div>
+<div id="legend" hidden><strong>Surface elevation · m</strong><div id="ramp"></div><div class="labels"><span>−40</span><span>200</span><span>400</span><span>600</span><span>810</span></div></div>
+<div class="ruler"><span id="distance"></span><div id="line"></div></div>
+</div>
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#79ab92" d="M16 2 31 10 16 18 1 10Z"/><path fill="#288272" d="M1 16 4 14.3 16 21 28 14.3 31 16 16 24Z"/><path fill="#164e47" d="M1 22 4 20.3 16 27 28 20.3 31 22 16 30Z"/></svg>GTAGeo<small>Aerial atlas</small></div>
+<nav aria-label="Map layer"><button data-mode="rgb" aria-pressed="true">Orthophoto</button><button data-mode="z" aria-pressed="false">Elevation</button><button data-mode="split" aria-pressed="false">Compare</button></nav>
+<div class="group"><details><summary>Data files　⌄</summary><div>
+<small>12.5 cm · GeoTIFF</small><a href="orthomosaic.tif">Orthomosaic</a><a href="surface_z_m.tif">Surface height</a><a href="support.tif">Source and coverage</a>
+<small>1 m · GeoTIFF</small><a href="orthomosaic_1m.tif">Orthomosaic</a><a href="surface_z_m_1m.tif">Mean surface height</a>
+<small>Verification</small><a href="cells.csv">Cell statistics</a><a href="verified.json">Raster metadata</a></div></details></div>
+</header>
+<footer><span id="coords">GTA V local coordinates · metres</span><span class="hint">Drag to pan　·　Scroll to zoom　·　Z is the 1 m surface mean</span><span id="unit">12.5 cm grid</span></footer>
+<script>
+const data=/*PYRAMID*/null;
+const el=id=>document.getElementById(id), canvas=el('map'), ctx=canvas.getContext('2d');
+const levels=data.layers.map(a=>new Set(a.map(v=>v.join('_'))));
+let W,H,dpr,zoom=0,centerX,centerY,mode='rgb',split=.5,dirty=false,drag,hold,mouse,probeTimer;
+const imgs=new Map(),probes=new Map(),requests=new Set();
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const fitScale=()=>.96*Math.min(W/data.width,H/data.height);
+function fit(){centerX=data.width/2;centerY=data.height/2;zoom=fitScale();draw()}
+function resize(){W=canvas.clientWidth;H=canvas.clientHeight;dpr=Math.min(2,devicePixelRatio);
+ canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);if(!zoom)fit();draw()}
+function draw(){if(!dirty){dirty=true;requestAnimationFrame(paint)}}
+function tile(mode,level,x,y){
+ const key='tiles/'+level+'/'+mode+'-'+x+'-'+y+'.jpg';
+ let im=imgs.get(key);
+ if(!im){im=new Image();im.onload=draw;im.src=key}else imgs.delete(key);
+ imgs.set(key,im);
+ return im;
+}
+function layer(kind,l){
+ const size=data.size*2**l,unit=size*zoom;
+ const originX=W/2-centerX*zoom,originY=H/2-centerY*zoom;
+ const x0=Math.max(0,Math.floor(-originX/unit)),y0=Math.max(0,Math.floor(-originY/unit));
+ const x1=Math.ceil((W-originX)/unit),y1=Math.ceil((H-originY)/unit);
+ for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+  if(!levels[l].has(x+'_'+y))continue;
+  const im=tile(kind,l,x,y);
+  if(!im.naturalWidth)continue;
+  const X=Math.round((originX+x*unit)*dpr)/dpr,Y=Math.round((originY+y*unit)*dpr)/dpr;
+  const X1=Math.round((originX+(x+1)*unit)*dpr)/dpr,Y1=Math.round((originY+(y+1)*unit)*dpr)/dpr;
+  ctx.drawImage(im,X,Y,X1-X,Y1-Y);
+ }
+}
+function paint(){
+ dirty=false;ctx.fillStyle='#102731';ctx.fillRect(0,0,W,H);
+ const l=clamp(Math.round(-Math.log2(zoom*dpr)),0,levels.length-1);
+ if(mode!=='z')layer('rgb',l);
+ if(mode==='z')layer('z',l);
+ if(mode==='split'){ctx.save();ctx.beginPath();ctx.rect(split*W,0,W,H);ctx.clip();layer('z',l);ctx.restore()}
+ while(imgs.size>70)imgs.delete(imgs.keys().next().value);
+ const target=100*data.pitch/zoom, power=10**Math.floor(Math.log10(target));
+ const len=power*(target/power>=5?5:target/power>=2?2:1);
+ el('distance').textContent=len>=1000?len/1000+' km':len+' m';el('line').style.width=(len*zoom/data.pitch)+'px';
+ el('divider').style.left=(split*100)+'%';el('divider').setAttribute('aria-valuenow',Math.round(split*100));
+ if(mouse)look(mouse);
+}
+function limit(){
+ centerX=clamp(centerX,0,data.width);centerY=clamp(centerY,0,data.height);draw();
+}
+function zoomAt(f,x=W/2,y=H/2){
+ const z=clamp(zoom*f,fitScale()*.75,4);
+ centerX+=(x-W/2)*(1/zoom-1/z);centerY+=(y-H/2)*(1/zoom-1/z);zoom=z;limit();
+}
+function go(value){
+ if(value==='all')fit();
+ else if(value){const [x,y,z]=value.split(',').map(Number);centerX=(x-data.left)/data.pitch;centerY=(data.north-y)/data.pitch;zoom=z;limit()}
+}
+function probe(x,y,encoded){
+ const key=x+'_'+y,bin=atob(encoded),a=new Uint8Array(bin.length);
+ for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);
+ probes.set(key,new DataView(a.buffer));
+ if(probes.size>32)probes.delete(probes.keys().next().value);
+ if(mouse)look(mouse)
+}
+function look(point){
+ const x=centerX+(point.x-W/2)/zoom,y=centerY+(point.y-H/2)/zoom;
+ const tx=Math.floor(x/data.size),ty=Math.floor(y/data.size),key=tx+'_'+ty;
+ const X=(data.left+x*data.pitch).toFixed(1),Y=(data.north-y*data.pitch).toFixed(1);
+ let z='—';clearTimeout(probeTimer);
+ if(levels[0].has(key)){
+  if(probes.has(key)){
+   const n=data.size*data.pitch,ix=Math.floor((x%data.size)*data.pitch),iy=Math.floor((y%data.size)*data.pitch);
+   const value=probes.get(key).getInt16(2*(iy*n+ix),true);if(value!==-32768)z=(value/10).toFixed(1)+' m';
+  }else if(!requests.has(key)){
+   probeTimer=setTimeout(()=>{const s=document.createElement('script');requests.add(key);
+    s.onload=s.onerror=()=>{s.remove();requests.delete(key)};s.src='tiles/0/h-'+tx+'-'+ty+'.js';document.head.appendChild(s)},65)
+  }
+ }
+ el('coords').textContent='X '+X+'　Y '+Y+'　Z '+z;
+}
+function display(which){
+ mode=which;document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(mode===b.dataset.mode)));
+ el('legend').hidden=mode==='rgb';el('divider').hidden=mode!=='split';draw()
+}
+el('ramp').style.background='linear-gradient(to right,'+data.colors.map((v,i)=>'rgb('+v.join(',')+') '+100*(data.breaks[i]+40)/850+'%').join(',')+')';
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>display(b.dataset.mode));
+el('jump').onchange=e=>{go(e.target.value);e.target.value=''};
+el('fit').onclick=fit;el('plus').onclick=()=>zoomAt(2);el('minus').onclick=()=>zoomAt(.5);
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,cx:centerX,cy:centerY};document.querySelector('details').open=false};
+canvas.onpointermove=e=>{mouse={x:e.offsetX,y:e.offsetY};
+ if(drag){centerX=drag.cx-(e.clientX-drag.x)/zoom;centerY=drag.cy-(e.clientY-drag.y)/zoom;limit()}else look(mouse)};
+canvas.onpointerup=canvas.onpointercancel=()=>{drag=null};
+canvas.onpointerleave=()=>{mouse=null;el('coords').textContent='GTA V local coordinates · metres'};
+canvas.onwheel=e=>{e.preventDefault();zoomAt(Math.exp(-clamp(e.deltaY,-300,300)*.003),e.offsetX,e.offsetY)};
+canvas.ondblclick=e=>zoomAt(2,e.offsetX,e.offsetY);
+canvas.onkeydown=e=>{if(e.key==='Home')fit();if(e.key==='+'||e.key==='=')zoomAt(2);if(e.key==='-')zoomAt(.5)};
+const divider=el('divider');
+divider.onpointerdown=e=>{divider.setPointerCapture(e.pointerId);hold=true};
+divider.onpointermove=e=>{if(hold){split=clamp(e.clientX/W,.02,.98);draw()}};
+divider.onpointerup=divider.onpointercancel=()=>{hold=false};
+divider.onkeydown=e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){split=clamp(split+(e.key==='ArrowLeft'?-.05:.05),.02,.98);draw()}};
+window.onresize=resize;resize();
+</script>
+</body>
+</html>

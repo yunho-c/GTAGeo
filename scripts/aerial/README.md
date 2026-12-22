@@ -2,6 +2,8 @@
 
 See [the completed 64-pair pilot](PILOT.md) for measured sharpness, timing, coverage and storage on O16W.
 
+See [the map-wide orthomosaic and heightmap](MAPS.md) for the aligned rasters, offline viewer and rebuild commands.
+
 This directory contains the five-view and nadir recorders, route generator, metric archive, comparison tool and north-up pilot renderer. The capture code uses the existing **O16W Windows installation** of GTA V Legacy, the direct RGB and depth runtime, the static daylight controller, and the pinned sync6 source profile on E. It builds a private copy under `%LOCALAPPDATA%/GTAGeo/aerial-pilot-20261222`. It does not patch the live daylight runtime or change the road routes.
 
 ## Completed 128 m survey · 22 December 2026
@@ -58,6 +60,7 @@ Each `views/aerial_NNNNNNN/{D,N,E,S,W}/` directory has `rgb.jxl`, `z_m.jxl`, `st
 
 ```python
 from scripts.aerial.views import read_view
+
 bgr, z_m, stencil, camera = read_view(root / "views/aerial_0000001/N")
 ```
 
