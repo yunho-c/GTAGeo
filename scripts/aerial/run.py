@@ -205,13 +205,55 @@ def build():
     print("Built", dest)
 
 
-def prepare(route, plan, size, settle, runtime, *, spool=None):
+def make_condition(clock, weather, *, fog_suppression_pct=0):
+    """Custom flights keep the native atmosphere unless suppression is requested."""
+    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", clock, re.ASCII):
+        raise ValueError("Expected a 24-hour HH:MM clock")
+    weather = weather.upper()
+    # Native SET_WEATHER_TYPE_NOW_PERSIST tokens from the recorder configuration.
+    if weather not in {
+        "EXTRASUNNY",
+        "CLEAR",
+        "CLOUDS",
+        "OVERCAST",
+        "SMOG",
+        "FOGGY",
+        "RAIN",
+    }:
+        raise ValueError(f"Unsupported aerial weather {weather}")
+    if type(fog_suppression_pct) is not int or not 0 <= fog_suppression_pct <= 100:
+        raise ValueError("Fog suppression must be an integer percentage from 0 to 100")
+    settings = {"time": clock + ":00", "weather": weather, "preserve_atmosphere": True}
+    if fog_suppression_pct:
+        settings.update(
+            preserve_atmosphere=False, fog_suppression_pct=fog_suppression_pct
+        )
+    return settings
+
+
+def observed_weather(text):
+    """ScriptHookVDotNet reports the game's RAIN preset as Raining."""
+    name = text.upper()
+    return "RAIN" if name == "RAINING" else name
+
+
+def condition_line(condition):
+    clock, weather = condition["time"][:5], condition["weather"]
+    pct = condition.get("fog_suppression_pct", 0)
+    if make_condition(clock, weather, fog_suppression_pct=pct) != condition:
+        raise ValueError("Invalid survey condition")
+    return "\t".join([clock, weather] + ([str(pct)] if pct else [])) + "\n"
+
+
+def prepare(route, plan, size, settle, runtime, *, spool=None, condition=None):
     grouped = any("faces" in p for p in plan)
     if grouped:
         for p in plan:
             faces = p.get("faces", "")
             if not faces or faces != "".join(f for f in "DNESW" if f in faces):
                 raise ValueError("Expected a nonempty ordered subset of DNESW")
+    if condition is not None:
+        line = condition_line(condition)
     folder = (spool or WORK) / ("flight-" + str(size) + "-" + str(time.time_ns()))
     for sub in ("logs", "aerial-view"):
         (folder / sub).mkdir(parents=True)
@@ -261,6 +303,8 @@ ZeroWind = true""",
     ):
         raise ValueError("Invalid capture profile")
     (folder / "config.local.toml").write_text(template, encoding="utf-8")
+    if condition is not None:
+        (folder / "aerial-condition.tsv").write_text(line, encoding="ascii")
     save(
         folder / "flight.json",
         {
@@ -269,6 +313,7 @@ ZeroWind = true""",
             "size": size,
             "settle_ms": settle,
             "records": plan,
+            **({"condition": condition} if condition is not None else {}),
             "build": read(WORK / "build.json"),
             "worker_sha256": {
                 name: digest(runtime / name)

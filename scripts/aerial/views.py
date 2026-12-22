@@ -13,6 +13,26 @@ from .production import FOV, SIZE, frame_name
 FACES = "".join(archive.BEARINGS)
 FILES = ("rgb.jxl", "z_m.jxl", "stencil.png")
 Z_ENCODING = dict(media.RANGE_ENCODING, geometry="axial", effort=media.EFFORT)
+# The map and individual production views share a color policy. Street View
+# keeps its own settings, as do aerial catalogs created before this field.
+RGB_QUALITY = 90
+RGB_ENCODING = {"codec": "jxl", "quality": RGB_QUALITY, "effort": media.EFFORT}
+LEGACY_RGB = {"codec": "jxl", "distance": 0.5, "effort": 7}
+
+
+def survey_encoding(plan):
+    encoding = plan.get("rgb_encoding", LEGACY_RGB)
+    if encoding not in (RGB_ENCODING, LEGACY_RGB):
+        raise ValueError("Unsupported aerial RGB encoding")
+    return encoding
+
+
+def encode_rgb(bgr, encoding):
+    if encoding == LEGACY_RGB:
+        return media.encode_rgb(bgr, distance=encoding["distance"])
+    if encoding != RGB_ENCODING:
+        raise ValueError("Unsupported aerial RGB encoding")
+    return media._encode(bgr, ".ppm", "-q", str(RGB_QUALITY))
 
 
 def planned(row, face):
@@ -23,9 +43,21 @@ def planned(row, face):
     )
 
 
-def check(rec, row, face, sha, settle):
+def check(rec, row, face, sha, settle, *, condition=None, rgb_encoding=None):
     observed = rec["observed"]
+    expected = (
+        condition
+        if condition is not None
+        else {"time": "11:00:00", "weather": "EXTRASUNNY"}
+    )
     static = rec["static"]
+    pct = expected.get("fog_suppression_pct", 0)
+    modifier = rec.get("fog_modifier")
+    if pct:
+        if not modifier or modifier["strength_pct"] != pct or modifier["index"] < 0:
+            raise ValueError("Missing or mismatched recorded fog modifier")
+    elif modifier is not None:
+        raise ValueError("Unexpected fog modifier record")
     if (
         rec["seq"] != int(row["seq"])
         or rec["face"] != face
@@ -33,8 +65,9 @@ def check(rec, row, face, sha, settle):
         or rec["plan_sha256"] != sha
         or rec["size"] != SIZE
         or rec["settle_ms"] != settle
-        or observed["time"] != "11:00:00"
-        or observed["weather"].lower() != "extrasunny"
+        or rec.get("condition") != condition
+        or observed["time"] != expected["time"]
+        or run.observed_weather(observed["weather"]) != expected["weather"]
         or float(observed["FOV"]) != FOV
         or not 0 < rec["valid_fraction"] <= 1
         or not rec["rgb_std"] > 0
@@ -46,15 +79,18 @@ def check(rec, row, face, sha, settle):
         or not 0 <= float(static[7]) <= 0.01
         or rec["gpu_projection"]["source"] != "rage_matrices.gWorldViewProj"
         or rec["z_encoding"] != Z_ENCODING
-        or rec["rgb_encoding"] != media.RGB_ENCODING
+        or rec["rgb_encoding"] not in (RGB_ENCODING, LEGACY_RGB)
+        or (rgb_encoding is not None and rec["rgb_encoding"] != rgb_encoding)
     ):
         raise ValueError(f"Survey mismatch at {row['seq']}/{face}")
     archive.check_pose(rec["camera"], row, SIZE, face)
 
 
-def verify(folder, row, face, sha, settle, deep=True):
+def verify(
+    folder, row, face, sha, settle, deep=True, *, condition=None, rgb_encoding=None
+):
     rec = run.read(folder / "capture.json")
-    check(rec, row, face, sha, settle)
+    check(rec, row, face, sha, settle, condition=condition, rgb_encoding=rgb_encoding)
     if set(rec["sha256"]) != set(FILES):
         raise ValueError(f"Incomplete inventory {folder}")
     if deep:
@@ -79,7 +115,20 @@ def read_view(folder):
     )
 
 
-def publish(folder, row, face, sha, settle, rec, bgr, z, mask):
+def publish(
+    folder,
+    row,
+    face,
+    sha,
+    settle,
+    rec,
+    bgr,
+    z,
+    mask,
+    *,
+    condition=None,
+    rgb_encoding=RGB_ENCODING,
+):
     if (
         bgr is None
         or bgr.dtype != np.uint8
@@ -94,16 +143,18 @@ def publish(folder, row, face, sha, settle, rec, bgr, z, mask):
     rec.update(
         face=face,
         planned=planned(row, face),
-        rgb_encoding=media.RGB_ENCODING,
+        rgb_encoding=rgb_encoding,
         z_encoding=Z_ENCODING,
     )
-    check(rec, row, face, sha, settle)
+    if condition is not None:
+        rec["condition"] = condition
+    check(rec, row, face, sha, settle, condition=condition, rgb_encoding=rgb_encoding)
     folder.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
         stage = Path(temp) / "publish"
         stage.mkdir()
         color = stage / "rgb.jxl"
-        color.write_bytes(media.encode_rgb(bgr))
+        color.write_bytes(encode_rgb(bgr, rgb_encoding))
         pixels = media.read_rgb(color)
         if pixels.shape != bgr.shape:
             raise ValueError("JXL changed dimensions")
@@ -118,10 +169,12 @@ def publish(folder, row, face, sha, settle, rec, bgr, z, mask):
         rec["sha256"] = {file: run.digest(stage / file) for file in FILES}
         run.save(stage / "capture.json", rec)
         stage.rename(folder)
-    return verify(folder, row, face, sha, settle)
+    return verify(
+        folder, row, face, sha, settle, condition=condition, rgb_encoding=rgb_encoding
+    )
 
 
-def migrate(original, folder, row, sha, settle):
+def migrate(original, folder, row, sha, settle, *, rgb_encoding=RGB_ENCODING):
     """The original nadir archive remains intact. Only the new archive uses JXL."""
     rec = archive.verify(original)
     production.check_record(rec, row, sha, settle)
@@ -145,6 +198,7 @@ def migrate(original, folder, row, sha, settle):
         read("rgb.jpg"),
         read("z_m.exr"),
         read("stencil.png"),
+        rgb_encoding=rgb_encoding,
     )
 
 
@@ -153,6 +207,11 @@ def station(flight, row, faces):
     data = flight / "aerial-view"
     marker = data / (name + ".ready")
     times = archive.timing_ms(marker)
+    fog = data / (name + ".fog")
+    extra = {}
+    if fog.is_file():
+        strength, index = map(int, fog.read_text(encoding="ascii").split("\t"))
+        extra["fog_modifier"] = {"strength_pct": strength, "index": index}
     samples = (data / (name + "_static.csv")).read_text().strip().split(",")
     with (flight / "metadata.csv").open(encoding="utf-8-sig") as stream:
         observed = {
@@ -161,6 +220,7 @@ def station(flight, row, faces):
             if name in r["file"]
         }
     return {
+        **extra,
         "session": flight.name,
         "seq": int(row["seq"]),
         "size": SIZE,
@@ -175,7 +235,19 @@ def station(flight, row, faces):
     }, observed
 
 
-def from_checkpoint(flight, folder, row, face, sha, settle, info, observed):
+def from_checkpoint(
+    flight,
+    folder,
+    row,
+    face,
+    sha,
+    settle,
+    info,
+    observed,
+    *,
+    condition=None,
+    rgb_encoding=RGB_ENCODING,
+):
     name = frame_name(int(row["seq"])) + ("" if face == "D" else "_" + face)
     data = flight / "aerial-view"
 
@@ -205,7 +277,19 @@ def from_checkpoint(flight, folder, row, face, sha, settle, info, observed):
         median_depth_m=float(np.median(z[z > 0])),
         stencil_classes=int(np.count_nonzero(np.bincount(stencil.ravel()))),
     )
-    result = publish(folder, row, face, sha, settle, rec, rgb, z, stencil)
+    result = publish(
+        folder,
+        row,
+        face,
+        sha,
+        settle,
+        rec,
+        rgb,
+        z,
+        stencil,
+        condition=condition,
+        rgb_encoding=rgb_encoding,
+    )
     # Only the ephemeral, newly produced intermediates from this exact view.
     # Retain every marker, camera, projection, static record and flight log.
     for file in ("rgb.bmp", "depth.exr", "stencil.png"):

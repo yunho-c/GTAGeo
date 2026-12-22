@@ -39,13 +39,31 @@ namespace DataGeneration
                 string[] lines = File.ReadAllLines(Path.Combine(root, "aerial-route.tsv"));
                 if (lines.Length == 0 || state.TrainerActive || !GlobalConfig.Config.Generation.StaticScene)
                     throw new InvalidOperationException("Expected an offline static survey.");
+                // A flight can override the original 11:00 fog-suppressed survey.
+                string conditionPath = Path.Combine(root, "aerial-condition.tsv");
+                bool custom = File.Exists(conditionPath);
+                int fogSuppression = 0;
+                var clock = new TimeSpan(11, 0, 0);
+                string weather = "EXTRASUNNY";
+                if (custom)
+                {
+                    var condition = File.ReadAllText(conditionPath).TrimEnd('\r', '\n').Split('\t');
+                    if ((condition.Length != 2 && condition.Length != 3) ||
+                        !TimeSpan.TryParseExact(condition[0], @"hh\:mm", CultureInfo.InvariantCulture, out clock) ||
+                        !GlobalConfig.Config.Random.WeatherTypes.Contains(condition[1]))
+                        throw new InvalidDataException("Invalid aerial clock or weather");
+                    if (condition.Length == 3 && (!int.TryParse(condition[2], NumberStyles.None,
+                        CultureInfo.InvariantCulture, out fogSuppression) || fogSuppression < 1 || fogSuppression > 100))
+                        throw new InvalidDataException("Invalid fog suppression percentage");
+                    weather = condition[1];
+                }
                 Directory.CreateDirectory(output);
                 state.EnableNoClip();
                 state.EnableFpv();
-                state.SetTime(11, 0, 0);
-                state.SetWeather("EXTRASUNNY");
+                state.SetTime(clock.Hours, clock.Minutes, 0);
+                state.SetWeather(weather);
                 Function.Call(Hash.PAUSE_CLOCK, true);
-                Script.Wait(2000);
+                Script.Wait(custom ? 5000 : 2000);
                 foreach (string line in lines)
                 {
                     if (File.Exists(Path.Combine(root, "stop"))) break;
@@ -64,8 +82,8 @@ namespace DataGeneration
                     File.WriteAllText(Path.Combine(root, "active-row.txt"), name);
                     var watch = Stopwatch.StartNew();
                     StaticSceneGuard.BeginStation();
-                    state.SetTime(11, 0, 0);
-                    state.SetWeather("EXTRASUNNY");
+                    state.SetTime(clock.Hours, clock.Minutes, 0);
+                    state.SetWeather(weather);
                     using (var view = new FirstView())
                     {
                         long moved = 0;
@@ -79,10 +97,14 @@ namespace DataGeneration
                         int[] actual = GameData.GetResolution();
                         if (actual[0] != size || actual[1] != size)
                             throw new InvalidDataException("Requested " + size + ", measured " + string.Join("x", actual));
-                        state.EnableVisualModifier();
+                        state.EnableVisualModifier(preserveAtmosphere: custom && fogSuppression == 0);
                         state.EnableFreeze();
                         try
                         {
+                            // EnableVisualModifier installs INT_NO_fogALPHA. Its strength
+                            // must be set again after each station's modifier reset.
+                            if (fogSuppression > 0)
+                                Function.Call(Hash.SET_TIMECYCLE_MODIFIER_STRENGTH, fogSuppression / 100f);
                             var pending = new ReplayWindow();
                             long ready = watch.ElapsedMilliseconds;
                             for (int i = 0; i < faces.Length; ++i)
@@ -97,6 +119,13 @@ namespace DataGeneration
                             long taken = watch.ElapsedMilliseconds;
                             pending.Drain();
                             StaticSceneGuard.FinishStation(output, name);
+                            if (fogSuppression > 0)
+                            {
+                                int index = Function.Call<int>(Hash.GET_TIMECYCLE_MODIFIER_INDEX);
+                                if (index < 0) throw new InvalidOperationException("Missing aerial fog modifier");
+                                File.WriteAllText(Path.Combine(output, name + ".fog"),
+                                    string.Format(CultureInfo.InvariantCulture, "{0}\t{1}", fogSuppression, index));
+                            }
                             // Publish the checkpoint only after the depth worker closed all files.
                             string marker = Path.Combine(output, name + ".ready");
                             File.WriteAllText(marker + ".tmp", string.Join(",", moved, ready, taken, watch.ElapsedMilliseconds));

@@ -322,7 +322,7 @@ def verify(out, cells, sha):
     return summary
 
 
-def export(root, work, out, selected=None):
+def export(root, work, out, selected=None, *, tiff_only=False):
     _, cells, _, sha = m.catalog(root)
     if selected:
         cells = {xy: row for xy, row in cells.items() if int(row["seq"]) in selected}
@@ -339,7 +339,12 @@ def export(root, work, out, selected=None):
                 raise FileExistsError("Select a fresh export directory")
             make_files(root, work, out, cells, sha)
         overviews(out)
-        return verify(out, cells, sha)
+        summary = verify(out, cells, sha)
+    if not tiff_only:
+        from . import jxl_map
+
+        jxl_map.export(out)
+    return summary
 
 
 if __name__ == "__main__":
@@ -348,6 +353,9 @@ if __name__ == "__main__":
     parser.add_argument("work", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--cells", nargs="+", type=int)
+    parser.add_argument(
+        "--tiff-only", action="store_true", help="Skip the paired JPEG XL export"
+    )
     args = parser.parse_args()
     cv2.setNumThreads(1)
-    export(args.root, args.work, args.out, args.cells)
+    export(args.root, args.work, args.out, args.cells, tiff_only=args.tiff_only)

@@ -54,9 +54,78 @@ The capture command also resumes. It adopts verified original nadirs from `2048/
 
 With just the root argument the command counts archived views. `--verify` independently rechecks media hashes, plan and measured poses, then writes `catalog/frames.csv` and `catalog/complete.json`. The capture command runs this check automatically. `status.json` counts individual views. The flight checkpoint counts locations.
 
+### Matched lighting and weather
+
+Open `E:/GTAGeo-data/road-runs/20m/aerial-2048-128m-1600-overcast-20261222/preview.html` to compare 20 flights at the same 32 locations. Choose a time under **Haze A/B**, then **95% vs 100%** to compare all five weather conditions. Switching weather keeps the selected strengths and A/B order when both are available. Otherwise the viewer pairs the lowest and highest available strengths. The original 11:00 Extra Sunny survey used full suppression. Its existing `1100-extrasunny` links still open that 100% reference.
+
+Use **Haze results** to compare regions and camera angles across all 160 poses. The filter menu narrows the table to one pair of strengths across weather conditions. Choose a row to inspect that pair at the current station. Use **All 20** for a gallery, or pick A and B for a side-by-side view or a draggable **Swipe**. Click a thumbnail for B or Shift-click for A. Use the arrow keys for stations and D, N, E, S, W for direction. The URL records the current selection.
+
+| Clock | Weather | Atmosphere | RGB |
+| --- | --- | --- | --- |
+| 08:00 | CLEAR | Preserved, 50%, 90%, 95%, 100% | JXL q90 |
+| 11:00 | EXTRASUNNY | 95% | JXL q90 |
+| 11:00 | EXTRASUNNY | 100% | JXL distance 0.5 |
+| 16:00 | OVERCAST | Preserved | JXL distance 0.5 |
+| 16:00 | OVERCAST | 50%, 90%, 95%, 100% | JXL q90 |
+| 17:30 | CLOUDS | Preserved, 90%, 95%, 100% | JXL q90 |
+| 20:00 | RAIN | Preserved, 90%, 95%, 100% | JXL q90 |
+
+The viewer uses 1024² JPEG previews. **Source files** opens the original 2048² RGB, depth, stencil and camera metadata. The `catalog/lighting-views.csv` index lists the 3,200 source views. The 30,400 rows in `catalog/lighting-pairs.csv` cover all 190 pairs per pose, summarized in `catalog/lighting.json`. Metrics use the original decoded pixels. Grayscale change is the mean absolute difference on an 8-bit scale. Depth agreement is the fraction of jointly valid pixels within 250 mm of one another in axial depth.
+
+For the 33 haze pairs, local contrast is the mean grayscale standard deviation over non-overlapping 32×32 patches with at least 95% of pixels agreeing in depth. Each patch uses only those matching pixels. The viewer and `catalog/lighting-haze.csv` report the percentage change in pooled mean contrast relative to the weaker filter. In `lighting-pairs.csv`, `original_patch_std` refers to the weaker setting, including 95% when comparing 95% with 100%. Clouds, rain and reflections can change between flights even over identical terrain depths. The original Extra Sunny and unfiltered Overcast images use a different RGB compression setting.
+
+The original 11:00 vs 16:00 results remain in `catalog/comparison.csv` and `catalog/comparison.json`. All 160 camera matrices and intrinsics matched exactly. Mean per-image grayscale standard deviation fell from 56.7 to 28.8. Depth agreement was 98.73%, ranging from 95.63% on the coast to 99.99% downtown. Offshore waves changed, and haze reduced visibility in distant oblique views.
+
+Use a separate root for each condition. Reuse the production grid to keep every station ID, camera altitude and bearing paired with a sunny reference. The following captures all five views at the 32 unique reference cells across the coast, downtown, hillside and mountain blocks.
+
+```powershell
+$grid = 'E:/GTAGeo-data/road-runs/20m/aerial-2048-128m-20261222/catalog/grid-128m.csv'
+$root = 'E:/GTAGeo-data/road-runs/20m/aerial-overcast-new'
+& $py -B -m scripts.aerial.multi $root --initialize $grid --condition 16:00 OVERCAST --pilot
+& $py -B -u -m scripts.aerial.multi $root --capture --hold-token $holdToken --recover-steam
+```
+
+Omit `--pilot` at initialization for the entire grid. Use `--nadir-only` at initialization if only the downward camera is needed. The catalog pins these choices for all resumed flights. The full grid file remains unchanged for a pilot. Use `catalog/frames.csv` for the selected rows and join captures on `seq` and `face`.
+
+Without `--condition`, the original 11:00 EXTRASUNNY preset suppresses fog. Explicit conditions use a frozen 24-hour clock and keep the game's atmosphere by default. Supported weather names are `EXTRASUNNY`, `CLEAR`, `CLOUDS`, `OVERCAST`, `SMOG`, `FOGGY` and `RAIN`. The controller checks each measured time and weather against the plan before publication and captures fresh RGB, axial depth and stencil in every direction. Static-scene controls and zero wind stay enabled. LOD, moving water and streaming can still change visibility. For evaluation, keep all variants of a location in the same spatial split.
+
+For a new filtered flight, use a separate archive root and add `--fog-suppression-pct 90` alongside `--condition 08:00 CLEAR` or another supported time and weather at initialization. The integer setting ranges from 0 (off) to 100 (full strength) and controls GTA's `INT_NO_fogALPHA` modifier. The RGB quality setting is independent. The visible reduction in haze can vary widely. The recorder reapplies the requested strength at each station and checks the active modifier index before publishing the checkpoint. The station's `.fog` record and each view's `fog_modifier` contain the requested strength and observed index.
+
+Rebuild the viewer from two or more completed five-view surveys with the same grid and reference cells. The builder checks the survey receipts, original media hashes, camera intrinsics and transforms. It writes derived previews under `lighting/`, updates the lighting catalogs and replaces `preview.html` in the output directory. The source surveys stay intact.
+
+```powershell
+$base = 'E:/GTAGeo-data/road-runs/20m'
+$sun = "$base/aerial-2048-128m-20261222"
+$sun95 = "$base/aerial-2048-128m-1100-extrasunny-fogcut95-20261222"
+$morning = "$base/aerial-2048-128m-0800-clear-20261222"
+$morning50 = "$base/aerial-2048-128m-0800-clear-fogcut50-20261222"
+$morning90 = "$base/aerial-2048-128m-0800-clear-fogcut90-20261222"
+$morning95 = "$base/aerial-2048-128m-0800-clear-fogcut95-20261222"
+$morning100 = "$base/aerial-2048-128m-0800-clear-fogcut100-20261222"
+$overcast = "$base/aerial-2048-128m-1600-overcast-20261222"
+$overcast50 = "$base/aerial-2048-128m-1600-overcast-fogcut50-20261222"
+$overcast90 = "$base/aerial-2048-128m-1600-overcast-fogcut90-20261222"
+$overcast95 = "$base/aerial-2048-128m-1600-overcast-fogcut95-20261222"
+$overcast100 = "$base/aerial-2048-128m-1600-overcast-fogcut100-20261222"
+$clouds = "$base/aerial-2048-128m-1730-clouds-20261222"
+$clouds90 = "$base/aerial-2048-128m-1730-clouds-fogcut90-20261222"
+$clouds95 = "$base/aerial-2048-128m-1730-clouds-fogcut95-20261222"
+$clouds100 = "$base/aerial-2048-128m-1730-clouds-fogcut100-20261222"
+$rain = "$base/aerial-2048-128m-2000-rain-20261222"
+$rain90 = "$base/aerial-2048-128m-2000-rain-fogcut90-20261222"
+$rain95 = "$base/aerial-2048-128m-2000-rain-fogcut95-20261222"
+$rain100 = "$base/aerial-2048-128m-2000-rain-fogcut100-20261222"
+$surveys = @($morning, $morning50, $morning90, $morning95, $morning100, $sun95, $sun,
+             $overcast, $overcast50, $overcast90, $overcast95, $overcast100,
+             $clouds, $clouds90, $clouds95, $clouds100, $rain, $rain90, $rain95, $rain100)
+& $py -B -m scripts.aerial.lighting $overcast @surveys --workers 2
+```
+
 ### Using a production view
 
-Each `views/aerial_NNNNNNN/{D,N,E,S,W}/` directory has `rgb.jxl`, `z_m.jxl`, `stencil.png` and `capture.json`. Use the libjxl tools configured in `scripts/atlas_media.py`. New RGB comes from uncompressed BGR8. Original nadirs are marked `nadir-jpeg100`. RGB uses the Street View distance 0.5 and effort 7. Depth uses **positive camera-axis distance**, quantized to the nearest millimetre, with zero for missing samples. JPEG XL losslessly stores vertically stacked low 16 and high 8 bit planes. Each publication decodes both JXL files, checks the color residual, compares every packed depth sample and validity bit, and checks the stencil and media hashes.
+Each `views/aerial_NNNNNNN/{D,N,E,S,W}/` directory has `rgb.jxl`, `z_m.jxl`, `stencil.png` and `capture.json`. Use the libjxl tools configured in `scripts/atlas_media.py`. New production surveys encode uncompressed BGR8 color at **JPEG XL q90, effort 7** and pin `rgb_encoding` in the catalog. Catalogs created before this setting, including the sunny survey and overcast pilot, retain their original distance 0.5 on read and resume. Original nadirs are marked `nadir-jpeg100`. Street View settings are independent.
+
+Depth uses **positive camera-axis distance**, quantized to the nearest millimetre, with zero for missing samples. JPEG XL losslessly stores vertically stacked low 16 and high 8 bit planes. Each publication decodes both JXL files, checks the color residual, compares every packed depth sample and validity bit, and checks the stencil and media hashes. The [map height tiles](MAPS.md#paired-jpeg-xl-map) use a separate signed encoding for absolute elevation.
 
 ```python
 from scripts.aerial.views import read_view

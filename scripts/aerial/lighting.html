@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GTAGeo · Aerial lighting comparison</title>
+<style>
+:root {
+  color-scheme:dark;
+  --bg:#101619; --card:#1a2429; --edge:#354147; --sub:#aab9bf; --fg:#e9efef;
+  --a:#ffce8a; --b:#91e0cf; --gap:14px; --h:calc(100svh - 362px);
+  font:14px/1.4 "Segoe UI",system-ui,sans-serif; color:var(--fg); background:var(--bg)
+}
+* {box-sizing:border-box}
+body {width:min(95%,1650px);margin:0 auto;padding:18px 0 14px}
+header,nav,.cluster,.info,footer,.side,.bar,.credit,.stats,.dialogHead {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header {padding-bottom:13px;border-bottom:1px solid var(--edge)}
+.eyebrow {font:600 12px/1.5 Consolas,monospace;letter-spacing:1.55px;color:var(--b)}
+h1 {font-weight:570;font-size:clamp(22px,2.3vw,31px);line-height:1.23;margin:1px 0 0;letter-spacing:-.65px}
+.meta {text-align:right;line-height:1.65}
+.meta,.sub,.info,footer {font-size:13px;color:var(--sub)}
+nav {margin:14px 0 12px;gap:8px}
+.cluster {gap:5px}
+#hazeTools {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 16px;padding:0 0 12px;margin:0 auto}
+#fogPairs,#levels {justify-content:center}
+#hazeTools button {font-size:13px;padding:0 11px;height:31px}
+#hazeTools button[aria-pressed="true"] {color:var(--b);background:#20332f;border-color:#6eb1a4}
+#fogPairs span {color:var(--sub);font-size:13px;margin-right:5px}
+#levels {border-left:1px solid var(--edge);padding-left:16px}
+#levels button {font-variant-numeric:tabular-nums}
+#hazeTools #summary {color:var(--b);border:0;background:transparent;text-decoration:underline;text-underline-offset:3px}
+body.hasHaze {--h:calc(100svh - 408px)}
+body.dense {--h:calc(100svh - 436px)}
+body.expanded {--h:calc(100svh - 475px)}
+body.expanded #levels {order:1;flex-basis:100%;border:0;padding:0}
+body.expanded #levels button {padding:0 9px}
+select,button {background:var(--card);font:inherit;font-weight:480;color:var(--fg);padding:0 12px;border:1px solid var(--edge);height:34px;border-radius:6px;cursor:pointer}
+button:hover,select:hover {border-color:#93aeae;background:#253237}
+button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible {outline:2px solid var(--b);outline-offset:3px}
+button[aria-pressed="true"] {background:#c2e6de;color:#122a27;border-color:#c2e6de;font-weight:600}
+.arrow {font:22px/1.1 "Segoe UI",sans-serif;width:32px;padding:0}
+a {color:var(--sub);font-size:13px;text-underline-offset:3px}
+a:hover {color:var(--fg)}
+#comparison {width:min(100%,max(890px,calc(2 * var(--h) + var(--gap))));margin:auto}
+#comparison.big,#comparison.gallery {width:100%}
+#comparison.wipe:not(.big) {width:min(100%,max(680px,calc(var(--h) + 50px)))}
+#comparison.wipe.big {max-width:1024px}
+.bar {flex-wrap:nowrap;gap:12px;margin-bottom:10px}
+.side {flex:1;flex-wrap:nowrap;gap:8px;min-width:0}
+.side.right {flex-direction:row-reverse}
+.side label {font:600 15px Consolas,monospace}
+.left label,.left select {color:var(--a)}
+.right label,.right select {color:var(--b)}
+.side select {font-weight:600;background:#11191d;font-size:15px;padding:0 9px;width:clamp(183px,15vw,228px)}
+.withFog .side select {width:min(246px,100%);min-width:0;font-size:14px}
+.side a {margin-left:auto;white-space:nowrap}
+.side.right a {margin-left:0;margin-right:auto}
+select option {color:var(--fg);background:#162126}
+#swap {width:40px;font:20px/1 "Segoe UI Symbol",sans-serif;padding:0}
+#images {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap)}
+img {display:block;width:100%;height:auto;aspect-ratio:1;object-fit:contain;background:var(--card)}
+#images img {cursor:zoom-in}
+.big #images img {cursor:zoom-out}
+#swipe {max-width:max(350px,calc(var(--h) - 18px));margin:auto}
+.big #swipe {max-width:1024px}
+#divider {position:relative;cursor:ew-resize;touch-action:pan-y;user-select:none;--pos:50%}
+#divider img {pointer-events:none}
+#wipeA {position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--pos)) 0 0)}
+#divider:after {content:"";position:absolute;background:#fff;width:2px;box-shadow:0 0 4px #0009;inset:0 auto 0 var(--pos);transform:translateX(-50%)}
+#handle {position:absolute;left:var(--pos);top:50%;transform:translate(-50%,-50%);padding:5px;width:30px;height:30px;border-radius:50%;background:#ecf3f2;color:#182626;text-align:center;box-shadow:0 0 5px #0004;z-index:1}
+#mix {accent-color:var(--b);width:100%;margin:9px 0 0}
+.info {margin:10px 0 12px}
+#metrics {font:14px/1.5 Consolas,monospace;color:var(--fg)}
+#metrics strong {font-weight:500;color:var(--b)}
+#coors {font-variant-numeric:tabular-nums}
+#strip {display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:9px}
+.thumb {position:relative;display:flex;align-items:center;text-align:left;gap:10px;padding:4px 9px 4px 4px;height:60px;overflow:hidden}
+.thumb img {width:50px;border-radius:3px}
+.thumb .text {min-width:0;flex:1}
+.thumb .text span,.thumb .text b {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thumb .text b {font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.thumb .text span {font-size:12px;color:var(--sub)}
+.thumb .text small {font-size:11px;color:var(--b);display:block}
+.thumb em {font:600 14px Consolas,monospace}
+#strip.many {gap:6px}
+.many .thumb {gap:7px;padding-right:4px}
+.many .thumb img {width:42px;aspect-ratio:.85;object-fit:cover}
+#strip.many .thumb em:not(:empty) {position:absolute;top:4px;left:4px;right:auto;background:#101619e6;padding:1px 4px;border-radius:3px}
+.many .thumb .text b {font-size:14px;line-height:1.25}
+.many .thumb .text span {line-height:1.25}
+.thumb[data-slot="A"] {border-color:var(--a);color:var(--a)}
+.thumb[data-slot="B"] {border-color:var(--b);color:var(--b)}
+body.dense #strip {max-width:1380px;margin:auto}
+body.dense #strip .thumb {display:block;padding:4px;height:auto}
+body.dense #strip .thumb img {width:100%;height:43px;aspect-ratio:auto;object-fit:cover}
+body.dense #strip .text b {margin-top:3px}
+body.dense #strip .text small {position:absolute;top:5px;right:5px;padding:1px 4px;font:600 12px/1.4 Consolas,monospace;background:#101619e6;border-radius:3px}
+body.dense #strip .thumb[data-level="0"] small {color:#d1dce0}
+body.dense #strip .thumb[data-level="50"] small {color:var(--a)}
+body.dense #strip .thumb[data-level="90"] small {color:#bcd3ff}
+body.dense #strip .thumb[data-level="95"] small {color:#e1c5ff}
+body.expanded #strip {max-width:1650px}
+@media(min-width:1041px) and (max-width:1699px) {
+  body.expanded #strip.many {grid-template-columns:repeat(10,minmax(0,1fr));max-width:1280px}
+  body.expanded #strip .thumb img {height:30px}
+  body.expanded #strip .text {display:flex;justify-content:space-between;align-items:baseline;gap:4px}
+  body.expanded #strip .text b {font-size:12px}
+}
+#grid {display:flex;flex-wrap:wrap;justify-content:center;gap:12px;max-width:min(100%,max(912px,calc(150svh - 514px)));margin:auto}
+#grid article {min-width:0;width:calc((100% - 24px)/3)}
+@media(min-width:1160px) {
+  #grid.many {max-width:min(100%,max(1120px,calc(200svh - 682px)))}
+  #grid.many article {width:calc((100% - 36px)/4)}
+}
+#grid.many .credit b {font-size:14px}
+#grid.many .credit a {font-size:12px}
+#grid.many .stats {font-size:12px;gap:4px}
+#grid.many .stats button {font-size:12px;padding:0 7px}
+#grid img {cursor:zoom-in;border-radius:3px}
+.credit {padding:4px 0 9px;gap:6px}
+.credit b {font-size:16px}
+.stats {margin-top:8px;font-size:13px;color:var(--sub)}
+.stats button {height:28px;font-size:13px;padding:0 10px}
+footer {border-top:1px solid var(--edge);padding-top:10px;margin-top:13px;gap:7px}
+#notes {border:0;background:none;height:auto;padding:0;color:var(--b);text-decoration:underline;text-underline-offset:3px;font-size:13px}
+dialog {width:min(95%,710px);padding:24px;background:#192226;color:var(--fg);border:1px solid #496063;border-radius:9px;box-shadow:0 20px 100px #0007}
+dialog::backdrop {background:#000a}
+dialog h2 {margin:0;font-size:21px;font-weight:550}
+dialog p {color:#ccdadb}
+#results {width:min(96%,1060px)}
+#results .dialogHead {justify-content:flex-start}
+#results #dismiss {margin-left:auto}
+#results #ranges {font-size:13px;font-variant-numeric:tabular-nums}
+#results .tableWrap {position:relative;overflow:auto;max-height:clamp(185px,calc(100svh - 295px),720px)}
+#results table {font-variant-numeric:tabular-nums}
+#results th {position:sticky;top:0;background:#192226}
+#results td,#results th {text-align:right;white-space:nowrap;padding:8px}
+#results th:first-child,#results td:first-child {text-align:left}
+#results td:nth-child(2),#results td:nth-child(7) {border-left:1px solid var(--edge)}
+#results tr.active td {background:#253c3f}
+#results tr:hover td {background:#253237}
+#results td.positive {color:#a2e6d8}
+#results td.negative {color:#ffcd90}
+#results button.choose {height:30px;padding:0 9px;font-size:13px;min-width:222px;text-align:left}
+#results .choose span {float:right;color:var(--sub);margin-left:12px}
+#results .choose[aria-pressed=true] span {color:#253c3f}
+table {border-collapse:collapse;width:100%;font-size:13px}
+td,th {border-bottom:1px solid #394449;text-align:left;padding:10px 6px;font-weight:400}
+th {color:var(--b);font-weight:550}
+td:nth-last-child(-n+2) {font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+@media(max-width:930px){#grid article{width:calc((100% - 12px)/2)}}
+@media(max-width:660px){#grid article{width:100%}}
+@media(max-width:1100px){
+  nav{justify-content:center;gap:9px 15px}
+}
+@media(max-width:1040px){
+  body.dense #strip.many {grid-template-columns:repeat(6,minmax(0,1fr))}
+  body.expanded #strip.many {grid-template-columns:repeat(5,minmax(0,1fr))}
+  #levels {border:0;padding-left:0}
+}
+@media(max-width:1190px){
+  .thumb {gap:7px;padding-right:6px}
+  .thumb img {width:44px}
+  .thumb .text span {font-size:12px}
+  select,button {padding:0 9px}
+}
+.wipe .many .thumb {display:block;height:auto;padding:4px}
+.wipe .many .thumb img {width:100%;aspect-ratio:2;object-fit:cover}
+@media(max-width:930px){
+  header{gap:5px}.meta{text-align:left}
+  #strip {gap:5px}
+  .thumb {display:block;padding:4px;height:auto}
+  .thumb img,.many .thumb img {width:100%;aspect-ratio:2;object-fit:cover}
+  .thumb em:not(:empty) {position:absolute;top:6px;right:6px;background:#101619ed;padding:2px 5px;border-radius:3px}
+  .thumb .text b {font-size:14px;margin-top:3px}
+  .thumb .text span {font-size:12px}
+  .info{gap:3px}
+  .side a{font-size:12px}
+  .withFog .side select {font-size:13px}
+}
+@media(min-width:676px) {
+  .withFog.wipe .side {display:flex;flex-wrap:wrap;gap:4px 7px}
+  .withFog.wipe .side select {flex:1;width:100%;min-width:215px}
+  .withFog.wipe .side a {width:100%}
+  .withFog.wipe .side.right a {text-align:right}
+}
+@media(max-width:675px){
+  body{padding-top:12px;width:94%}
+  :root{--gap:8px}
+  .meta{font-size:12px}
+  .bar{gap:5px;margin-top:14px}
+  .side {display:block}
+  .side label {display:none}
+  .side select {width:100%;padding:0 4px;font-size:13px}
+  .withFog .side select {font-size:12px}
+  .withFog .side {min-width:0}
+  body.dense #strip.many {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #hazeTools {padding-bottom:0}
+  #hazeTools button {font-size:12px;padding:0 8px}
+  #fogPairs button {max-width:24%;height:auto;padding:5px;line-height:1.5}
+  #fogPairs {flex-wrap:nowrap}
+  body.expanded #fogPairs {flex-wrap:wrap}
+  body.expanded #fogPairs button {max-width:none;flex:1 1 75px}
+  body.expanded #levels button {padding:0 6px}
+  #fogPairs span {display:none}
+  body.dense #strip .text small {font-size:11px;padding:1px 2px}
+  .side a {display:inline-block;margin-top:6px}
+  .side.right {text-align:right}
+  #swap {width:32px;margin-bottom:22px}
+  #images{grid-template-columns:1fr}
+  #images img {cursor:default}
+  .pict{position:relative}
+  .pict:after{content:attr(data-label);position:absolute;left:6px;top:6px;pointer-events:none;color:white;padding:4px 8px;background:#000b;border-radius:3px;font-size:13px}
+  .info,footer,#metrics {font-size:12px}
+  #strip {grid-template-columns:repeat(3,minmax(0,1fr))}
+  #strip.many {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #directions button,.cluster button,.cluster select {font-size:13px;padding:0 8px}
+  .cluster button.arrow {font-size:19px}
+  .cluster {gap:4px}
+  #zoom{display:none}
+  #coors {font-size:12px}
+  dialog{padding:14px}td,th{padding:7px 3px;font-size:12px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div><div class="eyebrow">GTAGEO &nbsp; / &nbsp; AERIAL SURVEY</div><h1>Same camera, different light</h1></div>
+  <div class="meta" id="scope"></div>
+</header>
+<nav aria-label="Camera and layout">
+  <div class="cluster">
+    <select id="zone" aria-label="Region"></select>
+    <button class="arrow" id="prev" aria-label="Previous station" title="Previous station (←)">‹</button>
+    <select id="site" aria-label="Station"></select>
+    <button class="arrow" id="next" aria-label="Next station" title="Next station (→)">›</button>
+  </div>
+  <div class="cluster" id="directions" role="group" aria-label="Camera direction"></div>
+  <div class="cluster">
+    <button id="pair">Side by side</button><button id="compare">Swipe</button>
+    <button id="all">All conditions</button><button id="zoom">Enlarge</button>
+  </div>
+</nav>
+<section id="hazeTools" aria-label="Compare fog suppression" hidden>
+  <div class="cluster" id="fogPairs" role="group" aria-label="Choose matching time and weather">
+    <span>Haze A/B</span>
+  </div>
+  <div class="cluster" id="levels" role="group" aria-label="Filter strengths"></div>
+  <button id="summary" type="button" aria-haspopup="dialog">Haze results</button>
+</section>
+<main id="comparison">
+  <div id="selectors" class="bar">
+    <div class="side left"><label for="a">A</label><select id="a" aria-label="Condition A"></select><a id="raw1">Source files ↗</a></div>
+    <button id="swap" title="Swap A and B" aria-label="Swap conditions">⇄</button>
+    <div class="side right"><label for="b">B</label><select id="b" aria-label="Condition B"></select><a id="raw2">Source files ↗</a></div>
+  </div>
+  <section id="images">
+    <div class="pict"><img id="imgA" alt="Condition A"></div>
+    <div class="pict"><img id="imgB" alt="Condition B"></div>
+  </section>
+  <section id="swipe" hidden>
+    <div id="divider"><img id="wipeB" alt="Condition B"><img id="wipeA" alt="Condition A"><span id="handle" aria-hidden="true">↔</span></div>
+    <input id="mix" type="range" min="0" max="100" step="0.2" value="50" aria-label="Fraction of condition A visible">
+  </section>
+  <section id="grid" aria-label="All lighting conditions" hidden></section>
+  <div class="info"><span id="metrics" aria-live="polite"></span><span id="coors"></span></div>
+  <section id="strip" aria-label="Pick B or Shift-click to pick A"></section>
+</main>
+<footer>
+  <span id="help">Click a thumbnail for B, Shift-click for A. ← → change station. D N E S W change camera.</span>
+  <div class="cluster"><button id="notes">Capture details</button>&nbsp; / &nbsp;<a href="catalog/lighting-pairs.csv">Pair metrics</a>&nbsp; / &nbsp;<a href="catalog/lighting-views.csv">View index</a></div>
+</footer>
+<dialog id="results" aria-labelledby="summaryTitle">
+  <div class="dialogHead">
+    <h2 id="summaryTitle">Local contrast by fog setting</h2>
+    <select id="ranges" aria-label="Show changes for these filter strengths"></select>
+    <button id="dismiss">Close</button>
+  </div>
+  <p>Each row compares the same time, weather and camera poses. Choose a flight pair to inspect it at the current station.</p>
+  <div class="tableWrap">
+    <table>
+      <thead><tr><th>Flight pair</th><th>Overall</th><th>Coast</th><th>Downtown</th><th>Hillside</th><th>Mountain</th><th>Nadir</th><th>Oblique</th><th>Improved</th></tr></thead>
+      <tbody id="changes"></tbody>
+    </table>
+  </div>
+  <p>Percentages compare the stronger filter to the weaker one over matched 32×32 patches. Improved counts poses with higher local contrast. Clouds and reflections can move between flights. The original Extra Sunny and unfiltered Overcast flights used a different RGB compression setting.</p>
+  <a href="catalog/lighting-haze.csv">Download haze results</a>
+</dialog>
+<dialog id="details">
+  <div class="dialogHead"><h2>Capture details</h2><button id="close">Close</button></div>
+  <p id="detailTitle"></p>
+  <table><thead><tr><th>Condition</th><th>Fog filter</th><th>RGB</th><th>Mean gray</th><th>Contrast</th></tr></thead><tbody id="stats"></tbody></table>
+  <p>These are separate flights with matching camera poses and intrinsics. Off preserves the weather preset. The percentage sets the strength of GTA’s fog suppression, with 100% matching the original 11 a.m. survey. The visible change varies with distance and lighting.</p>
+  <p>The clock was paused and wind was held at zero. RGB compression and scene streaming can also affect the pixels.</p>
+  <p id="hazeNote" hidden>Haze A/B compares filter strengths at the same time and weather. Local contrast averages grayscale standard deviation in 32×32 patches. At least 95% of each patch must match in depth within 25 cm. Only matched pixels count. The percentage measures the stronger setting relative to the weaker one, even after swapping A and B. Clouds, rain and reflections can change between flights.</p>
+  <p>Mean gray and contrast are the mean and standard deviation of 8-bit grayscale. Change is the mean absolute grayscale difference between A and B. Depth agreement counts pixels within 25 cm of each other where both have valid camera-axis depth. Water and distant surfaces can change between runs.</p>
+  <p>Metrics use full-resolution originals. JPEG previews are reduced to 1024² for browsing. Each source folder contains the original JPEG XL color and depth, stencil and camera metadata.</p>
+</dialog>
+<script>
+"use strict";
+const data = __LIGHTING_DATA__;
+const el = id => document.getElementById(id);
+const zone = el('zone'), site = el('site'), root = el('comparison'), cond = data.conditions;
+const byPose = new Map(data.records.map(r => [r.seq+'-'+r.face, r]));
+const stations = data.records.filter(d => d.face==='D');
+const names = {D:'Nadir', N:'North', E:'East', S:'South', W:'West'};
+const regions = {coast:'Coast', downtown:'Downtown', hillside:'Hillside', mountain:'Mountain'};
+const idOf = (key, fallback) => {
+  const n = cond.findIndex(c => c.id===key);
+  return n===-1 ? fallback : n;
+};
+const strength = i => cond[i].fog_suppression_pct;
+const levelName = i => strength(i) ? strength(i)+'%' : 'Off';
+const groups=new Map();
+cond.forEach((c,i)=>{
+  const key=c.time+'-'+c.weather;
+  if(!groups.has(key)) groups.set(key,[]);
+  groups.get(key).push(i);
+});
+const flights=[...groups.values()].filter(ids=>ids.length>1);
+// Align the weather presets that share an unfiltered reference. A group such
+// as Extra Sunny with only 95% and 100% goes together after the regular rows.
+const withReference=flights.filter(ids=>strength(ids[0])===0);
+const columns=withReference.length===4 ? withReference : flights;
+const matched=new Set(columns.flat());
+const galleryLevels=[...new Set(Array.from(matched,strength))];
+const coverage=level=>columns.filter(ids=>ids.some(i=>strength(i)===level)).length;
+galleryLevels.sort((x,y)=>coverage(y)-coverage(x) || x-y);
+const weatherButtons=new Map();
+const fogPairs=[];
+const dense=cond.length>7;
+const params = new URLSearchParams(location.hash.slice(1));
+let seq = Number(params.get('station')) || 625;
+let face = params.get('face') || 'D';
+if (!byPose.has(seq+'-'+face)) {seq=stations[0].seq;face='D'}
+let a = idOf(params.get('a'), flights[0]?.[0] ?? idOf('1100-extrasunny',0));
+let b = idOf(params.get('b'), flights[0]?.at(-1) ?? idOf('0800-clear', (a+1)%cond.length));
+if (b===a) b=(a+1)%cond.length;
+let layout = ['pair','compare','all'].includes(params.get('mode'))?params.get('mode'):'pair';
+let large = false;
+const titleOf = c => c.weather_label;
+const fmt = x => x.toFixed(1);
+const pose = () => byPose.get(seq+'-'+face);
+const fileOf = i => cond[i].root+'/'+pose().images[i].directory+'/';
+const setPressed = (node, value) => node.setAttribute('aria-pressed',String(value));
+const showImage = (img,i) => {
+  const src=pose().images[i].preview;
+  if (img.getAttribute('src')!==src) img.src=src;
+  img.alt=cond[i].label+', '+regions[pose().zone]+', station '+seq+', '+names[face];
+};
+function setChoice(key, i) {
+  if (key==='a') {
+    if (i===b) b=a;
+    a=i;
+  } else {
+    if (i===a) a=b;
+    b=i;
+  }
+  if (layout==='all') layout='pair';
+  display();
+}
+function setLayout(mode) {layout=mode;display()}
+function hazeChoice(left,right) {
+  a=left;b=right;
+  if(layout==='all') layout='pair';
+  display();
+}
+function weatherChoice(ids) {
+  // Keep the requested strengths and even the A/B order across weather changes.
+  if (cond[a].time===cond[b].time && cond[a].weather===cond[b].weather) {
+    const left=ids.find(i=>strength(i)===strength(a));
+    const right=ids.find(i=>strength(i)===strength(b));
+    if (left!==undefined && right!==undefined) return [left,right];
+  }
+  return [ids[0],ids.at(-1)];
+}
+const rangeKey = row => row.lower_pct+'-'+row.higher_pct;
+function renderResults() {
+  const tbody=el('changes');
+  tbody.replaceChildren();
+  for (const row of data.haze) {
+    if(el('ranges').value && el('ranges').value!==rangeKey(row)) continue;
+    const i=idOf(row.left), j=idOf(row.right);
+    const selected=(i===a&&j===b)||(j===a&&i===b);
+    const line=tbody.insertRow();
+    line.classList.toggle('active',selected);
+    const button=document.createElement('button');
+    button.className='choose';
+    button.textContent=cond[i].time.slice(0,5)+' '+titleOf(cond[i]);
+    const range=document.createElement('span');
+    range.textContent=levelName(i)+' → '+levelName(j);
+    button.appendChild(range);
+    setPressed(button,selected);
+    button.onclick=()=>{el('results').close();hazeChoice(i,j)};
+    line.insertCell().appendChild(button);
+    for (const key of ['all','coast','downtown','hillside','mountain','nadir','oblique']) {
+      const x=row[key+'_change_pct'], cell=line.insertCell();
+      cell.textContent=x==null?'—':(x>0?'+':'')+fmt(x)+'%';
+      if(x!=null) cell.className=x>=0?'positive':'negative';
+    }
+    line.insertCell().textContent=row.improved+' / '+row.poses;
+  }
+  const wrap=tbody.closest('.tableWrap');
+  const selected=tbody.querySelector('tr.active');
+  wrap.scrollTop=selected ? selected.offsetTop - wrap.clientHeight/2 : 0;
+}
+function showResults() {
+  el('ranges').value='';
+  el('results').showModal();
+  renderResults();
+}
+function fillZone() {
+  site.replaceChildren(...stations.filter(d=>d.zone===zone.value).map(d=>new Option('Station '+d.seq,d.seq)));
+}
+function move(n) {
+  const pos=stations.findIndex(d=>d.seq===seq);
+  seq=stations[(pos+n+stations.length)%stations.length].seq;
+  display();
+}
+function setup() {
+  root.classList.toggle('withFog',flights.length>0);
+  document.body.classList.toggle('hasHaze',flights.length>0);
+  document.body.classList.toggle('dense',dense);
+  document.body.classList.toggle('expanded',cond.length>15);
+  el('strip').classList.toggle('many',cond.length>5);
+  el('grid').classList.toggle('many',cond.length>5);
+  if(dense) root.after(el('strip'));
+  el('hazeTools').hidden=el('hazeNote').hidden=!flights.length;
+  const ranges=el('ranges'), choices=new Map();
+  for(const row of data.haze) {
+    const label=levelName(idOf(row.left))+' → '+levelName(idOf(row.right));
+    choices.set(rangeKey(row),label);
+  }
+  ranges.hidden=choices.size<2;
+  ranges.add(new Option('All filter pairs ('+data.haze.length+')',''));
+  for(const [key,label] of choices) ranges.add(new Option(label,key));
+  ranges.onchange=renderResults;
+  for (const ids of flights) {
+    const c=cond[ids[0]], button=document.createElement('button');
+    button.textContent=c.time.slice(0,5)+' '+titleOf(c);
+    button.onclick=()=>hazeChoice(...weatherChoice(ids));
+    weatherButtons.set(button,ids);
+    el('fogPairs').appendChild(button);
+    for(const left of ids) for(const right of ids) {
+      if (strength(left)>=strength(right)) continue;
+      const option=document.createElement('button');
+      option.textContent=levelName(left)+' vs '+levelName(right);
+      option.onclick=()=>hazeChoice(left,right);
+      el('levels').appendChild(option);
+      fogPairs.push({left,right,button,option});
+    }
+  }
+  el('scope').innerHTML=stations.length+' locations &nbsp;·&nbsp; '+data.cameras+' camera poses &nbsp;·&nbsp; '+cond.length+
+    ' conditions<br>'+data.size+'² captures &nbsp;·&nbsp; '+data.preview+'² previews &nbsp;·&nbsp; 60° FOV';
+  for (const [key,label] of Object.entries(regions)) {
+    if (stations.some(s=>s.zone===key)) zone.add(new Option(label,key));
+  }
+  zone.value=pose().zone;
+  fillZone();
+  for (const [key,label] of Object.entries(names)) {
+    const button=document.createElement('button');
+    button.textContent=label;button.dataset.face=key;
+    button.title=key==='D'?'Straight down':label+', 35° from vertical';
+    button.onclick=()=>{face=key;display()};
+    el('directions').appendChild(button);
+  }
+  el('strip').style.setProperty('--n',cond.length);
+  cond.forEach((c,i)=>{
+    for(const key of ['a','b']) el(key).add(new Option(c.label,i));
+    const card=document.createElement('button');
+    card.className='thumb';
+    card.innerHTML='<img alt=""><span class="text"><b></b><span></span></span><em></em>';
+    card.querySelector('b').textContent=c.time.slice(0,5);
+    card.querySelector('.text span').textContent=titleOf(c);
+    card.dataset.level=strength(i);
+    if (dense || strength(i)) {
+      const filter=document.createElement('small');
+      filter.textContent=dense ? levelName(i) : levelName(i)+' filter';
+      card.querySelector('.text').appendChild(filter);
+    }
+    card.title=c.label+' · Click for B, Shift-click for A';
+    card.setAttribute('aria-label',card.title);
+    card.onclick=e=>setChoice(e.shiftKey?'a':'b',i);
+    el('strip').appendChild(card);
+    const panel=document.createElement('article');
+    panel.innerHTML='<div class="credit"><b></b><a>Source files ↗</a></div><img alt="" tabindex="0" role="button">'+
+      '<div class="stats"><span></span><div class="cluster"><button>Set A</button><button>Set B</button></div></div>';
+    panel.querySelector('b').textContent=c.label;
+    if(dense) panel.querySelector('a').textContent='Source ↗';
+    // Keep a column per weather for strengths captured in every flight group.
+    if (!matched.has(i)) panel.style.order=galleryLevels.length;
+    else if(flights.length>=4) panel.style.order=galleryLevels.indexOf(strength(i));
+    const image=panel.querySelector('img');
+    image.title='Compare this capture';
+    image.onclick=e=>setChoice(e.shiftKey?'a':'b',i);
+    image.onkeydown=e=>{if (e.key==='Enter') image.click()};
+    const [ba,bb]=panel.querySelectorAll('button');
+    ba.onclick=()=>setChoice('a',i);
+    bb.onclick=()=>setChoice('b',i);
+    el('grid').appendChild(panel);
+  });
+  el('all').textContent='All '+cond.length;
+}
+function display() {
+  const p=pose(), all=layout==='all', swipe=layout==='compare';
+  if (zone.value!==p.zone) {zone.value=p.zone;fillZone()}
+  site.value=seq;
+  for (const button of el('directions').children) setPressed(button,button.dataset.face===face);
+  for (const key of ['pair','compare','all']) setPressed(el(key),layout===key);
+  const haze=all ? null : fogPairs.find(t=>(t.left===a&&t.right===b)||(t.right===a&&t.left===b));
+  el('levels').hidden=!haze;
+  for(const [button,ids] of weatherButtons) {
+    button.title='Compare '+weatherChoice(ids).map(levelName).join(' vs ');
+    setPressed(button,button===haze?.button);
+  }
+  for(const pair of fogPairs) {
+    pair.option.hidden=pair.button!==haze?.button;
+    setPressed(pair.option,pair===haze);
+  }
+  el('zoom').textContent=large?'Fit':'Enlarge';
+  setPressed(el('zoom'),large);
+  root.classList.toggle('big',large);
+  root.classList.toggle('gallery',all);
+  root.classList.toggle('wipe',swipe);
+  el('selectors').hidden=el('strip').hidden=el('zoom').hidden=all;
+  el('images').hidden=layout!=='pair';
+  el('swipe').hidden=!swipe;
+  el('grid').hidden=!all;
+  el('a').value=a;el('b').value=b;
+  el('raw1').href=fileOf(a);el('raw2').href=fileOf(b);
+  for (const [letter,i] of [['A',a],['B',b]]) {
+    showImage(el('img'+letter),i);showImage(el('wipe'+letter),i);
+    el('img'+letter).parentElement.dataset.label=letter+'  '+cond[i].label;
+  }
+  cond.forEach((c,i)=>{
+    const card=el('strip').children[i],panel=el('grid').children[i];
+    const which=i===a?'A':i===b?'B':'';
+    card.dataset.slot=which;
+    card.querySelector('em').textContent=which;
+    showImage(card.querySelector('img'),i);
+    showImage(panel.querySelector('img'),i);
+    panel.querySelector('a').href=fileOf(i);
+    const obs=p.images[i];
+    panel.querySelector('.stats span').textContent='Mean gray '+fmt(obs.gray_mean)+' · σ '+fmt(obs.gray_std);
+    const [ba,bb]=panel.querySelectorAll('button');
+    setPressed(ba,i===a);setPressed(bb,i===b);
+  });
+  const score=p.pairs[Math.min(a,b)+'-'+Math.max(a,b)];
+  el('metrics').textContent=all?'All '+cond.length+' flights · matching cameras':
+    'Mean |Δ gray| '+fmt(score.gray_mae)+'/255  ·  Depth within 25 cm '+score.agreement_pct.toFixed(2)+'%';
+  if (haze && score.original_patch_std>0) {
+    const gain=100*(score.filtered_patch_std/score.original_patch_std-1);
+    const contrast=document.createElement('strong');
+    contrast.textContent='Local contrast '+(gain>0?'+':'')+fmt(gain)+'%';
+    contrast.title=levelName(haze.left)+' vs '+levelName(haze.right)+' · '+
+      fmt(score.original_patch_std)+' → '+fmt(score.filtered_patch_std)+
+      ' across '+score.patches.toLocaleString()+' matched patches';
+    el('metrics').prepend(contrast,'  ·  ');
+  }
+  el('coors').textContent='XY '+p.x+', '+p.y+' m  ·  Camera Z '+p.z.toFixed(2)+' m';
+  el('help').textContent=all?'Choose A or B to return to the pair. ← → change station. D N E S W change camera.':
+    'Click a thumbnail for B, Shift-click for A. ← → change station. D N E S W change camera.';
+  const state=new URLSearchParams({station:seq,face,a:cond[a].id,b:cond[b].id,mode:layout});
+  try {history.replaceState(null,'','#'+state.toString())} catch {}
+}
+function details() {
+  const p=pose();
+  el('detailTitle').textContent=regions[p.zone]+' · Station '+seq+' · '+names[face]+' · '+data.views+' captures across all stations';
+  el('stats').replaceChildren();
+  cond.forEach((c,i)=>{
+    const row=document.createElement('tr'),im=p.images[i];
+    const codec=c.encoding.quality?'q'+c.encoding.quality:'d'+c.encoding.distance;
+    const strength=c.fog_suppression_pct ? c.fog_suppression_pct+'%' : 'Off';
+    for(const text of [c.time.slice(0,5)+' · '+titleOf(c),strength,codec,fmt(im.gray_mean),fmt(im.gray_std)]){
+      const td=document.createElement('td');td.textContent=text;row.appendChild(td);
+    }
+    el('stats').appendChild(row);
+  });
+  el('details').showModal();
+}
+function enlarge(){
+  if(window.innerWidth<=675)return;
+  large=!large;display();
+}
+for (const k of ['pair','compare','all']) el(k).onclick=()=>setLayout(k);
+el('zoom').onclick=el('imgA').onclick=el('imgB').onclick=enlarge;
+el('a').onchange=e=>setChoice('a',+e.target.value);
+el('b').onchange=e=>setChoice('b',+e.target.value);
+el('swap').onclick=()=>{[a,b]=[b,a];display()};
+el('notes').onclick=details;
+el('close').onclick=()=>el('details').close();
+el('summary').onclick=showResults;
+el('dismiss').onclick=()=>el('results').close();
+site.onchange=()=>{seq=+site.value;display()};
+zone.onchange=()=>{fillZone();site.onchange()};
+el('prev').onclick=()=>move(-1);el('next').onclick=()=>move(1);
+const mix=el('mix'),divider=el('divider');
+mix.oninput=()=>divider.style.setProperty('--pos',mix.value+'%');
+function drag(e){
+  const r=divider.getBoundingClientRect();
+  mix.value=100*(e.clientX-r.left)/r.width;
+  mix.oninput();
+}
+divider.onpointerdown=e=>{divider.setPointerCapture(e.pointerId);drag(e)};
+divider.onpointermove=e=>{if(divider.hasPointerCapture(e.pointerId))drag(e)};
+document.addEventListener('keydown',e=>{
+  if (el('details').open||el('results').open||e.metaKey||e.ctrlKey||e.altKey||['SELECT','INPUT'].includes(e.target.tagName))return;
+  const k=e.key.toUpperCase();
+  if(k==='ARROWLEFT'||k==='ARROWRIGHT'){e.preventDefault();move(k==='ARROWLEFT'?-1:1)}
+  else if(k in names){face=k;display()}
+  else if(k===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();setLayout(layout==='compare'?'pair':'compare')}
+  else if(+k>=1&&+k<=cond.length)setChoice(e.shiftKey?'a':'b',+k-1);
+});
+setup();
+display();
+</script>
+</body>
+</html>

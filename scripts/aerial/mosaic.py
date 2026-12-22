@@ -158,7 +158,15 @@ def read_camera(root, plan, hashes, row, face):
     folder = root / "views" / frame_name(seq) / face
     if run.digest(folder / "capture.json") != hashes[seq, face]:
         raise ValueError(f"Changed record {folder}")
-    rec = views.verify(folder, row, face, plan["sha256"], plan["settle_ms"])
+    rec = views.verify(
+        folder,
+        row,
+        face,
+        plan["sha256"],
+        plan["settle_ms"],
+        condition=plan.get("condition"),
+        rgb_encoding=views.survey_encoding(plan),
+    )
     bgr, depth, _, camera = views.read_view(folder)
     if (
         bgr.shape != (SIZE, SIZE, 3)
