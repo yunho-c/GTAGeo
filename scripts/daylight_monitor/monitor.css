@@ -38,6 +38,24 @@ h2 { font-size: 1.05rem; font-weight: 650; letter-spacing: -.018em }
 .state[data-tone="warn"]::before { background: #d58c32 }
 .state[data-tone="error"] { background: #ffe6e0; color: #902f18 }
 .state[data-tone="error"]::before { background: #cd462f }
+.state[data-tone="idle"] { color: #50635c; background: #e2eae5 }
+.state[data-tone="idle"]::before { background: #788c84 }
+#runs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px }
+.run { --ink:#935a13; --tint:#fff3d6; background:white; min-width:0; padding:13px 15px;
+  display:grid; grid-template-columns:34px 1fr auto; gap:3px 10px; border:1px solid var(--line);
+  color:#18352f; border-radius:12px }
+.run.fog { --ink:#526877; --tint:#e7edf1 }
+.run.rain { --ink:#225e94; --tint:#e2f0fc }
+.run.night { --ink:#635590; --tint:#eee9fb }
+.run:hover { border-color:var(--mint); text-decoration:none }
+.run[aria-current] { border-color:var(--green); box-shadow:inset 0 0 0 1px var(--green); background:#fafffb }
+.run svg { grid-row:1/3; width:34px; height:34px; padding:6px; border-radius:10px; color:var(--ink); background:var(--tint) }
+.run strong { font-weight:650 }
+.run time,.run small { font-size:.84rem; color:var(--muted) }
+.run small { grid-column:2/-1; font-weight:450; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.run progress { grid-column:1/-1; height:4px; margin-top:9px }
+.scope { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 14px; margin:9px 2px 14px }
+#scope { font-weight:600; color:#38554d }
 .refresh { margin-left: auto; color: var(--muted); font-weight: 500; background: none; border: 0; font-size: .85rem }
 #warning { border-radius: 9px; padding: 11px 15px; margin-bottom: var(--gap) }
 .card { background: white; border: 1px solid var(--line); border-radius: 14px; min-width: 0; box-shadow: 0 2px 4px #153f301f, 0 1px 2px #153f3005 }
@@ -145,6 +163,9 @@ dialog .bar { min-height: 58px; justify-content: space-between }
 .issue-row small { display: block; font-weight: 450; margin-top: 3px; color: var(--muted) }
 .issue-row button { padding: 7px; font-size: .8rem; gap: 3px }
 @media (max-width: 950px) {
+  #runs { gap:8px }
+  .run { padding:10px; grid-template-columns:26px 1fr auto; gap:3px 6px }
+  .run svg { width:26px; height:26px; padding:4px }
   :root { --gap: 12px }
   .stats { grid-template-columns: 1.3fr 1fr 1fr 1fr }
   .media { grid-template-columns: 1.2fr 1fr }
@@ -158,6 +179,7 @@ dialog .bar { min-height: 58px; justify-content: space-between }
   .sun { font-size: .8rem }
 }
 @media (max-width: 750px) {
+  #runs { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .stats { grid-template-columns: 1fr 1fr; row-gap: 18px; padding: 15px 0 }
   .stats>div:nth-child(3) { border: 0 }
   .media { grid-template-columns: 1fr }
@@ -179,6 +201,11 @@ dialog .bar { min-height: 58px; justify-content: space-between }
   .logo { width: 26px; height: 26px }
 }
 @media (max-width: 450px) {
+  .run { padding:9px; font-size:.91rem; grid-template-columns:22px 1fr auto; column-gap:5px }
+  .run svg { grid-row:1; width:22px; height:22px; padding:3px }
+  .run small { grid-column:1/-1 }
+  .run time,.run small { font-size:.77rem }
+  .run progress { margin-top:4px }
   .sun { font-size: 0; gap: 0 }
   .title .refresh { padding: 0 5px }
   .stats h2 { font-size: .83rem }

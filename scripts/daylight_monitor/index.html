@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#103830">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/monitor.css">
-  <title>Daylight capture · GTA Street View</title>
+  <title>Weather captures · GTA Street View</title>
   <script src="/monitor.js" defer></script>
 </head>
 <body>
@@ -17,6 +17,9 @@
     <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
     <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19L19 5"/></symbol>
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/></symbol>
+    <symbol id="fog" viewBox="0 0 24 24"><path d="M4 11a4 4 0 0 1 3-5 6 6 0 0 1 11 2 4 4 0 0 1 3 3M2 14h13m3 0h4M5 18h4m3 0h8M3 22h13"/></symbol>
+    <symbol id="rain" viewBox="0 0 24 24"><path d="M6 14a4 4 0 0 1 0-8 6 6 0 0 1 11.5 1A4 4 0 1 1 19 15M9 13l-2 5m7-5-3 8m7-4-1.5 4"/></symbol>
+    <symbol id="night" viewBox="0 0 24 24"><path d="M6 20a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.5 1A3.5 3.5 0 1 1 17 20zM10 6a7 7 0 0 1 5-4 7 7 0 0 0 7 8 7 7 0 0 1-2 2"/></symbol>
     <symbol id="pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 0 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
   </svg>
   <header>
@@ -28,9 +31,11 @@
   </header>
   <main class="wrap">
     <div class="title">
-      <h1>Daylight capture</h1><span class="state" id="state" role="status">Connecting</span>
+      <h1>Weather captures</h1><span class="state" id="state" role="status">Connecting</span>
       <button class="refresh" id="reload" title="Refresh now" aria-label="Refresh now"><svg><use href="#refresh"/></svg><span id="sync">Connecting…</span></button>
     </div>
+    <nav id="runs" aria-label="Weather passes"></nav>
+    <div class="scope sub"><span id="scope"></span><span id="original"></span></div>
     <p id="warning" role="alert" hidden></p>
     <section class="card stats" aria-label="Capture progress">
       <div class="totals">
@@ -45,7 +50,7 @@
     </section>
     <div class="media">
       <section class="card photo">
-        <div class="bar"><h2 id="photo-label">Latest verified panorama</h2><span class="sun"><svg><use href="#sun"/></svg>11:00 · Extra sunny</span></div>
+        <div class="bar"><h2 id="photo-label">Latest verified panorama</h2><span class="sun"><svg><use id="weather-icon" href="#sun"/></svg><span id="weather-label"></span></span></div>
         <button id="preview" aria-label="Expand verified panorama" disabled>
           <img id="panorama" alt="" hidden>
           <span id="image-message">Waiting for a verified station</span>

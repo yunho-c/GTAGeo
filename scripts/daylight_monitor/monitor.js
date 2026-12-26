@@ -7,6 +7,16 @@ const shortTime = t => stamp(t, {hour:"numeric", minute:"2-digit", second:"2-dig
 const dayTime = t => stamp(t, {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
 const link = key => $("planner").href + "&station=" + encodeURIComponent(plan.stations[key][4]);
 const phaseNames = {pilot:"Pilot", regional:"Regional", infill:"Road infill"};
+const weatherNames = {
+  EXTRASUNNY: ["Daylight", "sun"], FOGGY: ["Foggy", "fog"],
+  RAIN: ["Rain", "rain"], OVERCAST: ["Overcast", "night"]
+};
+const selected = new URLSearchParams(location.search).get("weather");
+const query = selected ? "?weather=" + encodeURIComponent(selected) : "";
+const omissions = {
+  recorder_exit: "Recorder exited", crash_prone_tunnel: "Skipped tunnel segment",
+  interrupted_before_checkpoint: "Interrupted before checkpoint", stencil_validation: "Stencil check failed"
+};
 const colors = {planned:"#7894a0", verified:"#63e8b6", retry:"#ff9666", current:"#ffe274",
                 crash:"#ff8290", deferred:"#c9a0ff"};
 let plan, live, inspecting = null, shown = null, loading = false, fetching = null;
@@ -53,6 +63,39 @@ function init() {
   planned = Object.keys(plan.stations);
   new ResizeObserver(drawMap).observe(map);
 }
+function weatherStrip(s) {
+  for (const run of s.runs) {
+    const [key, clock, weather] = run.condition, [label, icon] = weatherNames[weather];
+    let el = $("run-" + key);
+    if (!el) {
+      el = document.createElement("a");
+      el.id = "run-" + key;
+      el.href = "?weather=" + encodeURIComponent(key);
+      el.className = "run " + icon;
+      el.innerHTML = '<svg aria-hidden="true"><use/></svg><strong></strong><time></time><small></small><progress></progress>';
+      el.querySelector("use").setAttribute("href", "#" + icon);
+      el.querySelector("strong").textContent = label;
+      el.querySelector("time").textContent = clock;
+      el.querySelector("progress").setAttribute("aria-label", label + " expansion");
+      if (key === s.condition[0]) el.setAttribute("aria-current", "page");
+      $("runs").append(el);
+    }
+    const bar = el.querySelector("progress");
+    bar.max = run.total;
+    bar.value = run.done ?? 0;
+    const status = run.state === "closed with omissions" ? "Closed" :
+      run.state[0].toUpperCase() + run.state.slice(1);
+    el.querySelector("small").textContent = (run.done ? fmt(run.done) + " · " : "") + status;
+    el.title = run.run || "No expansion installed";
+  }
+  const [key, clock, weather] = s.condition, [label, icon] = weatherNames[weather];
+  document.title = label + " capture · GTA Street View";
+  $("weather-icon").setAttribute("href", "#" + icon);
+  text("weather-label", clock + " · " + (weather === "EXTRASUNNY" ? "Extra sunny" : label));
+  text("scope", label + " expansion · " + fmt(s.total) + " stations");
+  text("original", s.original ? "Original atlas · " + fmt(s.original.counts[key] || 0) +
+    " / " + fmt(s.original.total) + " verified separately" : "");
+}
 function barInfo() {
   text("bar-info", mouseBin < 0 ? "5 min intervals" : $("bars").children[mouseBin].title);
 }
@@ -60,24 +103,28 @@ function rollup(s) {
   const percent = 100 * s.done / s.total;
   text("done", fmt(s.done));
   text("total", "/ " + fmt(s.total));
-  text("pct", percent === 100 ? "100%" : (Math.floor(percent * 100) / 100).toFixed(2) + "%");
+  text("pct", percent === 100 ? "100%" : percent.toFixed(2) + "%");
   $("overall").max = s.total;
   $("overall").value = s.done;
-  if (s.state === "verifying all receipts") {
+  const closed = s.state === "closed with omissions";
+  if (closed) {
+    text("remaining", fmt(s.total - s.done) + " omitted · All saved files verified");
+  } else if (s.state === "verifying all receipts") {
     text("remaining", fmt(s.readback || 0) + " / " + fmt(s.total) + " rechecked in final pass");
   } else if (s.state === "complete") {
     text("remaining", "Final verification complete");
   } else {
     text("remaining", fmt(s.total - s.done) + " remaining");
   }
-  const elapsed = s.state === "complete" ? s.updated - s.start : s.now - s.start;
-  text("since", "Started " + dayTime(s.start) + " · " + duration(elapsed) + " elapsed");
-  text("rate", s.window >= 60 ? fmt(Math.round(s.rate)) : "—");
-  text("window", s.window >= 3600 ? "Last 60 min" : "Since start");
+  const stopped = closed || s.state === "complete" || s.state.includes("paus");
+  const elapsed = (stopped ? s.updated : s.now) - s.start;
+  text("since", s.start ? "Started " + dayTime(s.start) + " · " + duration(elapsed) + " elapsed" : "Awaiting capture");
+  text("rate", !stopped && s.window >= 60 ? fmt(Math.round(s.rate)) : "—");
+  text("window", stopped || !s.start ? "Idle" : s.window >= 3600 ? "Last 60 min" : "Since start");
   text("eta", s.eta == null ? "—" : duration(s.eta));
-  text("forecast", s.eta != null ? "≈ " + dayTime(s.now + s.eta) : s.state === "complete" ? "Verified" : "No estimate");
+  text("forecast", s.eta != null ? "≈ " + dayTime(s.now + s.eta) : closed ? "Closed" : s.state === "complete" ? "Verified" : "No estimate");
   text("size", (s.size / 2**30).toFixed(2));
-  text("space", s.free == null ? "E: unavailable" : Math.floor(s.free / 2**30) + " GiB free on E:");
+  text("space", !s.start ? "No files yet" : s.free == null ? "E: unavailable" : Math.floor(s.free / 2**30) + " GiB free on E:");
   for (const key of Object.keys(phaseNames)) {
     const count = s.phases[key] || 0;
     $(key).value = count;
@@ -109,17 +156,21 @@ function status(label, tone, warning) {
 }
 function render(s) {
   live = s;
+  weatherStrip(s);
+  if (s.done == null) throw new Error("Weather snapshot unavailable");
   const msgs = [];
   const paused = /paus|waiting|retrying|unresolved|error/.test(s.state);
   if (s.stale) msgs.push("Recorder last updated " + dayTime(s.updated) + ". Showing its last snapshot.");
   if (s.stopping) msgs.push("A pause is scheduled after this batch.");
-  if (s.free == null) msgs.push("Archive drive unavailable. Previews may be missing.");
-  if (!s.regions) msgs.push("Crash and recovery data unavailable.");
-  else if (s.regions.previous) msgs.push("Showing crash and recovery data from the previous dispatcher.");
+  if (s.start && s.free == null) msgs.push("Archive drive unavailable. Previews may be missing.");
+  if (s.start && !s.regions) msgs.push("Crash and recovery data unavailable.");
+  else if (s.regions?.previous) msgs.push("Showing crash and recovery data from the previous dispatcher.");
+  const closed = Object.keys(s.omitted).length > 0;
+  document.querySelector('[data-list="deferred"] span').textContent = closed ? "Omitted stations" : "Queued for recovery";
   if (Math.abs(s.done - s.ids.length) > 1) msgs.push("Phase and map totals are catching up with the recorder.");
   if (s.state === "unresolved pairs need review") msgs.push("The recorder has exhausted retries. Inspect unresolved errors below.");
   status(s.stale ? "Stale" : s.state[0].toUpperCase() + s.state.slice(1),
-         s.stale || paused || msgs.length ? "warn" : "ok", msgs.join(" "));
+         s.stale || paused || msgs.length ? "warn" : !s.start ? "idle" : "ok", msgs.join(" "));
   text("sync", "Checked " + shortTime(s.now));
   rollup(s);
   const loc = s.current && plan.stations[s.current];
@@ -136,7 +187,10 @@ function render(s) {
   showPhoto();
 }
 function showPhoto() {
-  if (!live || !live.recent.length) return;
+  if (!live || !live.recent.length) {
+    text("image-message", live?.state === "not started" ? "This weather pass hasn’t started" : "Waiting for a verified station");
+    return;
+  }
   const item = inspecting || live.recent[0];
   const key = item[0], index = live.recent.findIndex(row => row[0] === key);
   $("older").disabled = index < 0 || index === live.recent.length - 1;
@@ -158,7 +212,7 @@ function showPhoto() {
     shown = key;
     $("panorama").src = img.src;
     $("panorama").hidden = false;
-    $("panorama").alt = "Daylight panorama · " + name;
+    $("panorama").alt = weatherNames[live.condition[2]][0] + " panorama · " + name;
     $("image-message").hidden = true;
     $("preview").disabled = false;
     text("photo-road", name);
@@ -175,7 +229,7 @@ function showPhoto() {
     text("photo-time", "#" + key + "  ·  Verified " + dayTime(item[1]));
     $("photo-link").href = link(key);
   };
-  img.src = "/preview/" + key + ".jpg";
+  img.src = "/preview/" + key + ".jpg?" + new URLSearchParams({weather:live.condition[0],run:live.run});
 }
 function step(by) {
   const i = inspecting ? live.recent.findIndex(r => r[0] === inspecting[0]) : 0;
@@ -193,7 +247,7 @@ $("preview").onclick = () => {
 for (const btn of document.querySelectorAll("[data-close]")) btn.onclick = () => btn.closest("dialog").close();
 function issueRows(kind) {
   if (kind === "crashes") return live.regions && Object.keys(live.regions.crashes).sort();
-  if (kind === "deferred") return live.regions?.deferred;
+  if (kind === "deferred") return Object.keys(live.omitted).length ? Object.keys(live.omitted) : live.regions?.deferred;
   return kind === "errors" ? Object.keys(live.errors) : live[kind];
 }
 function stationInfo(key, compact = false) {
@@ -202,6 +256,7 @@ function stationInfo(key, compact = false) {
   if (n) info.push(fmt(n) + (n === 1 ? " crash" : " crashes"));
   if (live.regions?.centers?.includes(key)) info.push(compact ? "Trigger" : "Deferral trigger");
   if (live.ids.includes(key)) info.push("Verified");
+  else if (live.omitted[key]) info.push(omissions[live.omitted[key]] || "Omitted");
   else if (live.regions?.deferred.includes(key)) {
     info.push(live.regions.validation.includes(key) ? "Queued after validation" : compact ? "Deferred" : "Queued for recovery");
   } else if (live.regions) info.push("Awaiting verification");
@@ -215,7 +270,8 @@ for (const btn of document.querySelectorAll("[data-list]")) {
     text("issue-title", btn.querySelector("span").textContent + " · " + fmt(rows.length));
     text("issue-note", {
       crashes: "Recorded crash locations at the last dispatch. Orange circles mark the radius around each deferral trigger. Crash sites stay on this list after a successful retry.",
-      deferred: "The dispatcher revisits these stations after the main pass. Stations leave this list as their captures verify.",
+      deferred: Object.keys(live.omitted).length ? "These stations have no verified archive. Recovery has ended." :
+        "The dispatcher revisits these stations after the main pass. Stations leave this list as their captures verify.",
       retries: "The recorder deferred these stations for another attempt after a stencil warning.",
       reviews: "These verified captures have quality flags. The final report also checks spacing, height and duplicate images.",
       errors: "These stations recorded errors and do not yet have a verification event."
@@ -473,7 +529,7 @@ function drawMap() {
     points([live.current],colors.current,5);
   }
   markers = [];
-  const queued = new Set(live.regions?.deferred);
+  const queued = new Set(issueRows("deferred"));
   const crashes = live.regions?.crashes || {};
   for (const key of new Set([...queued, ...Object.keys(crashes)])) {
     const s = plan.stations[key], x = X(s[2]), y = Y(s[3]);
@@ -549,10 +605,12 @@ async function refresh() {
   $("reload").disabled = true;
   try {
     if (!plan) {
-      plan = await get("/api/plan");
+      plan = await get("/api/plan" + query);
       init();
     }
-    render(await get("/api/live"));
+    const snapshot = await get("/api/live" + query);
+    if (live && snapshot.run !== live.run) return location.reload();
+    render(snapshot);
   } catch {
     status("Offline","error", "Unable to refresh. " + (live ? "Last good snapshot " + dayTime(live.now) + ". " : "") + "Retrying automatically.");
     text("eta","—");
