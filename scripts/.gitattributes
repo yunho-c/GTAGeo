@@ -1,0 +1,4 @@
+# O16W checks these source files by SHA-256 before each deployment.
+daylight_regions.py text eol=lf
+weather_capture/*.py text eol=lf
+weather_capture/*.patch text eol=lf
