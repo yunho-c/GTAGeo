@@ -25,6 +25,92 @@ EXPECTED = {
 
 
 class WeatherCaptureTests(unittest.TestCase):
+    def test_repeat_exits_follow_station_across_weather_without_skipping_one_offs(self):
+        stations = {f"station-{i:05}" for i in range(1, 8)}
+        rain = {"station-00001/1830-rain": "crash_prone_tunnel",
+                "station-00002/1830-rain": "recorder_exit",
+                "station-00003/1830-rain": "stencil_validation",
+                "station-00004/1830-rain": "interrupted_before_checkpoint"}
+        history = [("daylight", {"station-00005/daylight": 2, "station-00006/daylight": 1}),
+                   ("0630-foggy", {"station-00006/0630-foggy": 1, "station-00007/0630-foggy": 1})]
+        self.assertEqual(variant.crash_omissions(stations, rain, history),
+                         {"station-00001": "crash_prone_tunnel", "station-00002": "recorder_exit",
+                          "station-00005": "recorder_exit", "station-00006": "recorder_exit"})
+        for bad in [{"station-00008/daylight": 2}, {"station-00006/1830-rain": 2},
+                    {"station-00006/daylight": True}, {"station-00006/daylight": -1}]:
+            with self.assertRaisesRegex(ValueError, "Invalid recorder exit"):
+                variant.crash_omissions(stations, rain, [("daylight", bad)])
+
+    def test_history_uses_verified_matching_runs_and_keeps_prior_omissions_out_of_recovery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            archive = base / "archive"
+            day, rain, fog = (base / ("static-" + n) for n in ("daylight", "rain", "foggy"))
+            for folder in (day, rain, fog):
+                folder.mkdir()
+            names = [f"station-{i:05}" for i in range(45)]
+            plan = dict(source_sha256="match", stations=[dict(station=n) for n in names])
+            (day / "regions.json").write_text(json.dumps(
+                dict(crashes={n + "/daylight": 2 for n in names[:41]})))
+            (rain / "regions.json").write_text(json.dumps(dict(crashes={})))
+            report = dict(run=fog.name, condition="0630-foggy", source_sha256="match",
+                          requested=45, verified=3, omitted={n + "/0630-foggy": "recorder_exit" for n in names[:42]},
+                          recorder_exits={"station-00041/0630-foggy": 2, "station-00042/0630-foggy": 1})
+            local = fog / "coverage-closeout.json"
+            sealed = archive / fog.name / "catalog" / "closeout" / local.name
+            sealed.parent.mkdir(parents=True)
+            sealed.write_text(json.dumps(report))
+            with patch.multiple(variant, BASE=base, RAIN=rain, DAY=day, ARCHIVE=archive):
+                local.write_text(json.dumps(dict(report, source_sha256="other")))
+                self.assertEqual(len(variant.prior_omissions(plan, dict(omitted={}))), 41)
+                local.write_text(json.dumps(report))
+                skip = variant.prior_omissions(plan, dict(omitted={}))
+                self.assertEqual(set(skip), set(names[:42]))
+                keys = {n + "/2200-overcast" for n in skip}
+                rows = {k: {} for k in keys}
+                def select(rows, blocked, failures, retry, limit):
+                    self.assertTrue(keys <= blocked)
+                    return []
+                self.assertEqual(variant.choose_batch(select, rows, set(), Counter(), keys, keys, keys),
+                                 ("closed", []))
+                sealed.write_text("{}")
+                with self.assertRaisesRegex(ValueError, "Invalid weather closeout"):
+                    variant.prior_omissions(plan, dict(omitted={}))
+
+    def test_pinned_route_only_extends_original_exclusions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            rev = root / "route-v2"
+            archived = root / "catalog" / rev.name
+            rev.mkdir()
+            archived.mkdir(parents=True)
+            (root/"installation.json").write_text("{}")
+            (root/"queued.json").write_text('{"prior_crash_omissions": 1}')
+            (root/"omissions.json").write_text('{"a":"recorder_exit"}')
+            (rev/"workers.py").touch()
+            (rev/"variant.py").touch()
+            c = SimpleNamespace(destination=lambda: root)
+            def seal(skip):
+                (rev/"omissions.json").write_text(json.dumps(skip))
+                record = dict(installation_sha256=variant.digest(root/"installation.json"),
+                              prior_crash_omissions=len(skip), files={
+                                  name: variant.digest(rev/name)
+                                  for name in ("workers.py","variant.py","omissions.json")})
+                for folder in (rev, archived):
+                    (folder/"revision.json").write_text(json.dumps(record))
+                for name in record["files"]:
+                    (archived/name).write_bytes((rev/name).read_bytes())
+            with patch.multiple(variant, ROOT=root, ROUTE=rev):
+                plan = dict.fromkeys("abc")
+                seal({"b":"recorder_exit"})
+                with self.assertRaisesRegex(ValueError, "Original omissions changed"):
+                    variant.load_omissions(c, plan)
+                seal({"a":"recorder_exit", "b":"recorder_exit"})
+                self.assertEqual(set(variant.load_omissions(c, plan)), {"a","b"})
+                (rev/"omissions.json").write_text("{}")
+                with self.assertRaisesRegex(ValueError, "Changed file"):
+                    variant.load_omissions(c, plan)
+
     def test_exclusions_and_bounded_retries_preserve_priority(self):
         rows = {str(n): dict(key=str(n), station=f"station-{n:05}", rain_batch=n//3)
                 for n in range(8)}
@@ -49,6 +135,7 @@ class WeatherCaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "checks").mkdir()
+            (root / "queued.json").write_text('{"source_sha256":"test-map"}')
             keys = [f"station-{i:05}/0630-foggy" for i in range(1, 4)]
             plan = {k: dict(station=k.split("/")[0], condition="0630-foggy", station_id=k,
                             baseline_center=[0,0,1], road="Example") for k in keys}
@@ -68,10 +155,12 @@ class WeatherCaptureTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Eligible captures"):
                     variant.finish(job, c, d, skip, Counter())
                 job.failures[keys[2]] = 2
-                variant.finish(job, c, d, skip, Counter())
+                variant.finish(job, c, d, skip, Counter({keys[0]: 1}))
             storage.verify.assert_called_once_with(root/keys[0], media)
             report = variant.read(root/"coverage-closeout.json")
             self.assertEqual(report["verified"], 1)
+            self.assertEqual(report["source_sha256"], "test-map")
+            self.assertEqual(report["recorder_exits"], {keys[0]: 1})
             self.assertEqual(set(report["omitted"]), set(keys[1:]))
             self.assertFalse(report["full_coverage"])
             self.assertFalse((root/"expansion-complete.json").exists())

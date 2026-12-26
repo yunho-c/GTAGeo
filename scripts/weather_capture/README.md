@@ -40,12 +40,16 @@ The 37 omissions include 17 stations with recorder exits, 18 others in the crash
 
 The [variant controller](variant.py) stages a new single-condition job from the sealed rain installation. It keeps each new job's runtime, queue, retries, archive and signoff independent. Staging and checking do not start GTA. The simulator checks the priority order, the batch limit of 288, station exclusions, retry limits, rendering flags and the first batch's condition and pose file.
 
-The fog pass uses `static-foggy-20261226` and the condition `0630-foggy`. The full 18,563-station map stays visible. The route sets aside 37 sites based on persistent crashes and the affected tunnel, including two sites that needed alternate player positions in rain. Two separate validation cases remain eligible at the end. A charged failure gets at most one retry. The dashboard excludes set-aside stations from the ETA.
+Use `variant.py stage <condition> <YYYYMMDD>` for subsequent passes of this expansion. It accepts `0630-foggy`, `1830-rain` and `2200-overcast`. The historical rain controller remains frozen. Staging makes a private copy of the skip list for the new condition.
 
-The installed controller runs as `variant.py tick` under the signed-in user's scheduled task. The existing Steam, battery, storage, deployment and recorder locks still apply. A hold or stop marker is respected at the next batch boundary. Final readback checks each saved pair and publishes the index, quality checks, omissions and coverage report under `catalog/closeout`. An omitted station never receives a receipt.
+The initial exclusions include the crash-prone tunnel and recorder exits in the rain omissions. A station with at least two attributed recorder exits across prior passes is also skipped, even if a recovery eventually succeeded. New closeouts save the current pass's actual exit counts, including recoveries. Staging reads matching local and archived closeouts for the same source map. It counts each pass once and ignores inherited omissions when totaling exits. Storage errors, launcher failures and stencil validation errors do not count as station crashes.
+
+The fog pass uses `static-foggy-20261226` and the condition `0630-foggy`. Its original 37 exclusions remain in `catalog/plan`. The pinned revision in `catalog/route-v2` adds 05162, 08493, 18851 and 19808. The revised route has 18,522 eligible stations and 41 omissions on the full 18,563-station map. Two separate validation cases remain eligible at the end. A charged failure gets at most one retry. The dashboard excludes set-aside stations from the ETA.
+
+The installed controller runs as `variant.py tick` under the signed-in user's scheduled task. For the already started December 26 fog pass, the task uses `route-v2/variant.py tick` to preserve the original installation and its signed inputs. Newly staged jobs use the controller at their root. The existing Steam, battery, storage, deployment and recorder locks still apply. A hold or stop marker is respected at the next batch boundary. Final readback checks each saved pair and publishes the index, quality checks, omissions and coverage report under `catalog/closeout`. An omitted station never receives a receipt.
 
 An offline check of the installed fog job uses the same Python environment as above.
 
 ```powershell
-& $python -B "$env:LOCALAPPDATA\GTAGeo\static-foggy-20261226\variant.py" check
+& $python -B "$env:LOCALAPPDATA\GTAGeo\static-foggy-20261226\route-v2\variant.py" check
 ```

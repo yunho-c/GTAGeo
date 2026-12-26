@@ -18,8 +18,12 @@ BASE = Path(os.environ.get('LOCALAPPDATA', '.')) / 'GTAGeo'
 RAIN = BASE / 'static-rain-20261224'
 DAY = BASE / 'static-daylight-20261219'
 ARCHIVE = Path('E:/GTAGeo-data/road-runs/20m')
-ROOT = Path(__file__).resolve().parent
-WEATHER = {'0630-foggy': ('06:30', 'FOGGY'), '2200-overcast': ('22:00', 'OVERCAST')}
+ROUTE = Path(__file__).resolve().parent
+# A revised route for an already started job leaves catalog/plan and the
+# original pinned installation intact. New installations need no overlay.
+ROOT = ROUTE.parent if ROUTE.name == 'route-v2' else ROUTE
+WEATHER = {'0630-foggy': ('06:30', 'FOGGY'), '1830-rain': ('18:30', 'RAIN'),
+           '2200-overcast': ('22:00', 'OVERCAST')}
 TOTAL = 18563
 EXTRAS = ['variant.py', 'recovery.py', 'workers.py', 'profile.json', 'omissions.json',
           'proposed-order.csv', 'unscored.csv']
@@ -56,6 +60,47 @@ def handoff():
             and not any((folder / 'hold').exists() for folder in (BASE, DAY, RAIN)))
 
 
+def crash_omissions(stations, rain_omitted, histories):
+    """Use attributed exits across distinct passes, never generic failure counts."""
+    skip = {k.split('/')[0]: reason for k, reason in rain_omitted.items()
+            if reason in ('recorder_exit', 'crash_prone_tunnel')}
+    exits = Counter()
+    for condition, counts in histories:
+        for key, n in counts.items():
+            station, _, suffix = key.partition('/')
+            require(station in stations and suffix == condition and type(n) is int and n > 0,
+                    'Invalid recorder exit ' + key)
+            exits[station] += n
+    for station, count in exits.items():
+        if count >= 2:
+            skip.setdefault(station, 'recorder_exit')
+    require(skip.keys() <= stations, 'Unknown prior omission')
+    return skip
+
+
+def prior_omissions(plan, rain):
+    stations = {s['station'] for s in plan['stations']}
+    history = [('daylight', read(DAY/'regions.json')['crashes']),
+               ('1830-rain', read(RAIN/'regions.json')['crashes'])]
+    skip = crash_omissions(stations, rain['omitted'], history)
+    require(len(skip) >= 41, 'Incomplete daylight or rain crash history')
+    # One report per completed run. A previously inherited omission is not
+    # another crash, and an active job never changes another job's route.
+    for path in sorted(BASE.glob('static-*/coverage-closeout.json')):
+        if path.parent == RAIN:
+            continue
+        report = read(path)
+        if report.get('source_sha256') != plan['source_sha256']:
+            continue
+        run = path.parent.name
+        require(report['run'] == run and report['condition'] in WEATHER and
+                report['requested'] == report['verified'] + len(report['omitted']) == len(stations) and
+                report == read(ARCHIVE/run/'catalog/closeout'/path.name),
+                'Invalid weather closeout ' + run)
+        history.append((report['condition'], report['recorder_exits']))
+    return crash_omissions(stations, rain['omitted'], history)
+
+
 def stage(key, stamp):
     clock, weather = WEATHER[key]
     datetime.strptime(stamp, '%Y%m%d')
@@ -72,17 +117,7 @@ def stage(key, stamp):
     plan = read(RAIN / 'stations.json')
     condition = [key, clock, weather]
     plan['conditions'] = [condition]
-    skip = {k.split('/')[0]: reason for k, reason in prior['omitted'].items()
-            if reason in ('recorder_exit', 'crash_prone_tunnel')}
-    # Two successful rain recoveries still required alternate teleports after
-    # six daylight crashes. Keep these out of the ordinary capture route.
-    daylight = read(DAY / 'regions.json')['crashes']
-    for s in plan['stations']:
-        name = s['station']
-        if not s['daylight_reference'] and daylight.get(name+'/daylight', 0) >= 6:
-            skip.setdefault(name, 'recorder_exit')
-    require(len(skip) == 37 and 'station-11449' not in skip and 'station-14234' not in skip,
-            'Unexpected crash history')
+    skip = prior_omissions(plan, prior)
     require(len(plan['stations']) == TOTAL and len({s['station_id'] for s in plan['stations']}) == TOTAL,
             'Invalid prior plan')
     folder.mkdir()
@@ -191,6 +226,8 @@ def finish(job, c, d, skip, crashes):
     files = {n:folder/n for n in ('index.json','quality.json','omissions.csv')}
     summary = folder/'coverage-closeout.json'
     report = dict(run=d.RUN, condition=d.COND[0], requested=TOTAL, verified=len(checks),
+                  source_sha256=read(ROOT/'queued.json')['source_sha256'],
+                  recorder_exits=dict(sorted(crashes.items())),
                   verified_files=len(checks)*len(c.FILES), full_coverage=False, review=review,
                   bytes=sum(r['bytes'] for r in job.receipts.values()), omitted=omitted,
                   files={n:digest(p) for n,p in files.items()})
@@ -203,6 +240,27 @@ def finish(job, c, d, skip, crashes):
     job.status('paused after batch')
     d.save(ROOT/summary.name, read(summary))
     c.event(f'Final readback verified {len(checks)} pairs with {len(omitted)} omissions')
+
+
+def load_omissions(c, plan):
+    skip = read(ROUTE/'omissions.json')
+    expected = read(ROOT/'queued.json')['prior_crash_omissions']
+    if ROUTE != ROOT:
+        revision = read(ROUTE/'revision.json')
+        archive = c.destination()/'catalog'/ROUTE.name
+        require(revision == read(archive/'revision.json')
+                and revision['installation_sha256'] == digest(ROOT/'installation.json')
+                and set(revision['files']) == {'variant.py', 'workers.py', 'omissions.json'},
+                'Invalid route revision')
+        verify(ROUTE, revision['files'])
+        verify(archive, revision['files'])
+        original = read(ROOT/'omissions.json')
+        require(len(original) == expected and original.items() <= skip.items(),
+                'Original omissions changed')
+        expected = revision['prior_crash_omissions']
+    require(len(skip) == expected and skip.keys() < plan.keys()
+            and set(skip.values()) <= {'crash_prone_tunnel', 'recorder_exit'}, 'Invalid omissions')
+    return skip
 
 
 def bind(d, live):
@@ -218,8 +276,7 @@ def bind(d, live):
     verify(ROOT/'runtime',profile['sha256'])
     c.BATCH = 288
     c.capture_runtime = lambda: (c.RUNTIME, profile)
-    skip = read(ROOT/'omissions.json')
-    require(len(skip) == 37 and skip.keys() < plan.keys(), 'Invalid omissions')
+    skip = load_omissions(c, plan)
     late = {k for k,p in plan.items() if p['station'] in ('station-14234','station-11449')}
     original = c.next_batch
     signature, crashes, centers, area = None, Counter(), set(), set()
@@ -260,7 +317,7 @@ def bind(d, live):
         reg.shared_hold = lambda: not handoff()
         reg.closeout = lambda job, controller: finish(job, controller, d, skip, crashes)
         reg.install_tracking(c, verifier, d.save)
-        reg.observe_workers(c, ROOT, ROOT/'workers.py')
+        reg.observe_workers(c, ROOT, ROUTE/'workers.py')
         send = c.send
         def publish(key, files):
             if key == 'catalog/plan':
@@ -273,7 +330,7 @@ def bind(d, live):
 
 def check(d):
     c, _, plan = bind(d, False)
-    skipped = set(read(ROOT/'omissions.json'))
+    skipped = set(read(ROUTE/'omissions.json'))
     done, batches = set(), []
     while True:
         items = c.next_batch(plan, done, Counter(), set())
@@ -285,6 +342,8 @@ def check(d):
         done.update(keys)
         batches.append(items)
     require(done == plan.keys()-skipped, 'Incomplete simulation')
+    require(not c.next_batch(plan, done, Counter({k: 1 for k in skipped}), skipped),
+            'Prior omission re-entered recovery')
     late = {'station-14234', 'station-11449'}
     ordered = [p['key'] for batch in batches for p in batch if p['station'] not in late]
     require(ordered == [k for k,p in plan.items() if p['station'] not in late and k not in skipped],
@@ -314,6 +373,8 @@ def run():
     if len(sys.argv)==4 and sys.argv[1]=='stage':
         return stage(*sys.argv[2:])
     require(ROOT.parent == BASE and sys.argv[1:] in (['check'],['tick']), 'Use the installed job')
+    if ROUTE != ROOT:
+        sys.path.insert(0, str(ROOT))
     import variant_base as d
     require(d.ROOT == ROOT and read(ROOT/'queued.json')['task'] == d.TASK, 'Unexpected job')
     d.original_bind = d.bind
