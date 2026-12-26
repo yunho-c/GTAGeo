@@ -143,6 +143,13 @@ class RegionalStatusTests(unittest.TestCase):
         self.info["archived"] = 3
         self.assertEqual(self.snapshot("00001", "00002")["deferred"], [])
 
+    def test_exclusions_are_separate_from_pending_and_verified_stations(self):
+        self.selection["excluded"] = ["station-00001/daylight", "station-00002/daylight"]
+        self.path.write_text(json.dumps(self.selection))
+        current = self.snapshot("00001")
+        self.assertEqual(current["excluded"], ["00002"])
+        self.assertEqual(current["deferred"], ["00003"])
+
     def test_previous_controller_and_older_schema(self):
         self.selection.pop("validation_deferred")
         self.selection["controller"] = 9

@@ -96,10 +96,12 @@ def regional_status(root, stations, verified, info, condition="daylight"):
             centers.clear()
         deferred = {key(k) for k in data["deferred"]}
         deferred.difference_update(verified)
+        excluded = {key(k) for k in data.get("excluded", [])} - set(verified)
+        deferred.difference_update(excluded)
         if info["archived"] == info["requested"]:
             deferred.clear()
         validation = {key(k) for k in data.get("validation_deferred", [])}
-        return dict(crashes=crashes, deferred=sorted(deferred),
+        return dict(crashes=crashes, deferred=sorted(deferred), excluded=sorted(excluded),
                     centers=sorted(centers), radius_m=radius if centers else None,
                     validation=sorted(validation & deferred), phase=data["phase"],
                     previous=data["controller"] != info["pid"])
@@ -254,17 +256,18 @@ class Monitor:
                 break
             bins[11 - int(delta // 300)] += 1
         rate = sum(bins) * 3600 / window if window else 0
+        regions = regional_status(self.root, self.stations, self.verified, info, self.key)
+        if omitted and regions:
+            regions.update(deferred=[], validation=[], excluded=[], phase="closed")
+        target = total - (len(regions["excluded"]) if regions else 0)
         eta = None
         if (not stale and active and window >= 600 and sum(bins) >= 10 and
-                done < total and abs(done - len(self.verified)) <= 1):
-            eta = (total - done) * 3600 / rate
+                done < target and abs(done - len(self.verified)) <= 1):
+            eta = (target - done) * 3600 / rate
         try:
             free = shutil.disk_usage(self.archive).free
         except OSError:
             free = None
-        regions = regional_status(self.root, self.stations, self.verified, info, self.key)
-        if omitted and regions:
-            regions.update(deferred=[], validation=[], phase="closed")
         return dict(
             run=self.root.name, condition=self.condition, omitted=omitted,
             now=now, state=state, stale=stale, updated=updated, start=info["started"],

@@ -107,12 +107,15 @@ function rollup(s) {
   $("overall").max = s.total;
   $("overall").value = s.done;
   const closed = s.state === "closed with omissions";
+  const excluded = s.regions?.excluded?.length || 0;
   if (closed) {
     text("remaining", fmt(s.total - s.done) + " omitted · All saved files verified");
   } else if (s.state === "verifying all receipts") {
     text("remaining", fmt(s.readback || 0) + " / " + fmt(s.total) + " rechecked in final pass");
   } else if (s.state === "complete") {
     text("remaining", "Final verification complete");
+  } else if (excluded) {
+    text("remaining", fmt(s.total - s.done - excluded) + " remaining · " + fmt(excluded) + " set aside");
   } else {
     text("remaining", fmt(s.total - s.done) + " remaining");
   }

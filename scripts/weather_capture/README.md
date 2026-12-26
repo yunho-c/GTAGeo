@@ -35,3 +35,17 @@ $env:GTAGEO_STATIC_TIMING_RUNTIME = "$env:LOCALAPPDATA\GTAGeo\static-daylight-20
 On December 26 the user chose to stop crash recovery with the original graphics settings. The [one-time closeout](close_rain_20261226.py) verified 55,578 files against receipts for 18,526 stations. It wrote a separate index, quality report, omissions CSV and `coverage-closeout.json` under `catalog/closeout-20261226` in the rain archive. The dispatcher retains the original 18,563-station plan and stop marker. Its full-coverage signoff remains absent.
 
 The 37 omissions include 17 stations with recorder exits, 18 others in the crash-prone tunnel, one interrupted before checkpoint and one that failed stencil validation. The 68 review flags belong to archived stations and are separate from omissions.
+
+## Matched weather passes
+
+The [variant controller](variant.py) stages a new single-condition job from the sealed rain installation. It keeps each new job's runtime, queue, retries, archive and signoff independent. Staging and checking do not start GTA. The simulator checks the priority order, the batch limit of 288, station exclusions, retry limits, rendering flags and the first batch's condition and pose file.
+
+The fog pass uses `static-foggy-20261226` and the condition `0630-foggy`. The full 18,563-station map stays visible. The route sets aside 37 sites based on persistent crashes and the affected tunnel, including two sites that needed alternate player positions in rain. Two separate validation cases remain eligible at the end. A charged failure gets at most one retry. The dashboard excludes set-aside stations from the ETA.
+
+The installed controller runs as `variant.py tick` under the signed-in user's scheduled task. The existing Steam, battery, storage, deployment and recorder locks still apply. A hold or stop marker is respected at the next batch boundary. Final readback checks each saved pair and publishes the index, quality checks, omissions and coverage report under `catalog/closeout`. An omitted station never receives a receipt.
+
+An offline check of the installed fog job uses the same Python environment as above.
+
+```powershell
+& $python -B "$env:LOCALAPPDATA\GTAGeo\static-foggy-20261226\variant.py" check
+```
