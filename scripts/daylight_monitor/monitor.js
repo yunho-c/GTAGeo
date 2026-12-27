@@ -89,7 +89,8 @@ function weatherStrip(s) {
     el.title = run.run || "No expansion installed";
   }
   const [key, clock, weather] = s.condition, [label, icon] = weatherNames[weather];
-  document.title = label + " capture · GTA Street View";
+  document.title = (s.state === "waiting for Rockstar sign-in (code 133)" ? "Sign in required · " : "") +
+    label + " capture · GTA Street View";
   $("weather-icon").setAttribute("href", "#" + icon);
   text("weather-label", clock + " · " + (weather === "EXTRASUNNY" ? "Extra sunny" : label));
   text("scope", label + " expansion · " + fmt(s.total) + " stations");
@@ -165,6 +166,12 @@ function render(s) {
   const paused = /paus|waiting|retrying|unresolved|error/.test(s.state);
   if (s.stale) msgs.push("Recorder last updated " + dayTime(s.updated) + ". Showing its last snapshot.");
   if (s.stopping) msgs.push("A pause is scheduled after this batch.");
+  if (s.state === "waiting for Rockstar sign-in (code 133)") {
+    msgs.push("Rockstar could not verify offline play. Sign in to Rockstar Games Launcher on O16W, then exit the launcher without starting GTA. Capture will retry automatically.");
+  }
+  if (s.state === "retrying Story Mode startup") {
+    msgs.push("Story Mode did not reach the first station. Check the launcher on O16W. No station retry was charged.");
+  }
   if (s.start && s.free == null) msgs.push("Archive drive unavailable. Previews may be missing.");
   if (s.start && !s.regions) msgs.push("Crash and recovery data unavailable.");
   else if (s.regions?.previous) msgs.push("Showing crash and recovery data from the previous dispatcher.");

@@ -46,10 +46,19 @@ The initial exclusions include the crash-prone tunnel and recorder exits in the 
 
 The fog pass uses `static-foggy-20261226` and the condition `0630-foggy`. Its original 37 exclusions remain in `catalog/plan`. The pinned revision in `catalog/route-v2` adds 05162, 08493, 18851 and 19808. The revised route has 18,522 eligible stations and 41 omissions on the full 18,563-station map. Two separate validation cases remain eligible at the end. A charged failure gets at most one retry. The dashboard excludes set-aside stations from the ETA.
 
-The installed controller runs as `variant.py tick` under the signed-in user's scheduled task. For the already started December 26 fog pass, the task uses `route-v2/variant.py tick` to preserve the original installation and its signed inputs. Newly staged jobs use the controller at their root. The existing Steam, battery, storage, deployment and recorder locks still apply. A hold or stop marker is respected at the next batch boundary. Final readback checks each saved pair and publishes the index, quality checks, omissions and coverage report under `catalog/closeout`. An omitted station never receives a receipt.
+The installed controller runs as `variant.py tick` under the signed-in user's scheduled task. For the already started December 26 fog pass, the task uses `route-v3/variant.py tick` to preserve the original installation, its signed inputs and the exact route-v2 exclusions. Newly staged jobs use the controller at their root. The existing Steam, battery, storage, deployment and recorder locks still apply. A hold or stop marker is respected at the next batch boundary. Final readback checks each saved pair and publishes the index, quality checks, omissions and coverage report under `catalog/closeout`. An omitted station never receives a receipt.
+
+## Story Mode startup
+
+The [weather startup guard](startup.py) starts its three-minute timer once the recorder identifies its own GTA process. A battery hold resets the timer. Selecting the first row hands control back to normal checkpoint monitoring. Capture retries wait 30 seconds and then at most 60 seconds. Storage interruptions retain their longer backoff. A failure before a station is selected never consumes a station attempt.
+
+On Rockstar error 133, the launcher cannot verify offline play. The guard checks for evidence from the current offline launch before leaving through the recorder's normal cleanup. The dashboard shows the sign-in requirement. The task saves `startup-block.json`, releases the recorder and waits across restarts.
+
+Sign in to the standalone Rockstar Games Launcher on O16W and exit it normally without launching GTA. The scheduled task checks every three minutes. A fresh sign-in window transitioning to the main window or exiting cleanly allows one offline launch attempt. If the launcher log format changes, an operator who has confirmed sign-in can place the exact blocked session name from `startup-block.json` in `retry-startup` at the job root. That request cannot release a later session's block. Neither method changes Story Mode launch flags, clears holds or bypasses verification.
 
 An offline check of the installed fog job uses the same Python environment as above.
 
 ```powershell
-& $python -B "$env:LOCALAPPDATA\GTAGeo\static-foggy-20261226\route-v2\variant.py" check
+& $python -B -m unittest tests.test_weather_startup tests.test_weather_capture
+& $python -B "$env:LOCALAPPDATA\GTAGeo\static-foggy-20261226\route-v3\variant.py" check
 ```

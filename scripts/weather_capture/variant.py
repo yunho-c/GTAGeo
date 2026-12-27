@@ -21,11 +21,11 @@ ARCHIVE = Path('E:/GTAGeo-data/road-runs/20m')
 ROUTE = Path(__file__).resolve().parent
 # A revised route for an already started job leaves catalog/plan and the
 # original pinned installation intact. New installations need no overlay.
-ROOT = ROUTE.parent if ROUTE.name == 'route-v2' else ROUTE
+ROOT = ROUTE.parent if ROUTE.name in ('route-v2', 'route-v3') else ROUTE
 WEATHER = {'0630-foggy': ('06:30', 'FOGGY'), '1830-rain': ('18:30', 'RAIN'),
            '2200-overcast': ('22:00', 'OVERCAST')}
 TOTAL = 18563
-EXTRAS = ['variant.py', 'recovery.py', 'workers.py', 'profile.json', 'omissions.json',
+EXTRAS = ['variant.py', 'startup.py', 'recovery.py', 'workers.py', 'profile.json', 'omissions.json',
           'proposed-order.csv', 'unscored.csv']
 PINS = {
     'installation.json': '42d9ede608d9167637d8cb97893fa2ac63acdac35d6c62c9faa297658b2a2959',
@@ -127,6 +127,7 @@ def stage(key, stamp):
         shutil.copy2(RAIN/name, folder/name)
     verify(folder, {n: h for n,h in install['files'].items() if n.startswith(('runtime/', 'controller/'))})
     shutil.copy2(__file__, folder/'variant.py')
+    shutil.copy2(ROUTE/'startup.py', folder/'startup.py')
     # Only the private copies change. The deployment and hardware guards stay intact.
     src = (RAIN/'rain_base.py').read_text(encoding='utf-8')
     src = src.replace(RAIN.name, run).replace('GTAGeo full 1830 rain 18563', task)
@@ -248,9 +249,16 @@ def load_omissions(c, plan):
     if ROUTE != ROOT:
         revision = read(ROUTE/'revision.json')
         archive = c.destination()/'catalog'/ROUTE.name
+        files = {'variant.py', 'workers.py', 'omissions.json'}
+        if ROUTE.name == 'route-v3':
+            files.add('startup.py')
+            prior = read(archive.parent/'route-v2/revision.json')
+            require(prior['installation_sha256'] == revision['installation_sha256']
+                    and prior['files']['omissions.json'] == revision['files']['omissions.json'],
+                    'Startup update changed prior exclusions')
         require(revision == read(archive/'revision.json')
                 and revision['installation_sha256'] == digest(ROOT/'installation.json')
-                and set(revision['files']) == {'variant.py', 'workers.py', 'omissions.json'},
+                and set(revision['files']) == files,
                 'Invalid route revision')
         verify(ROUTE, revision['files'])
         verify(archive, revision['files'])
@@ -265,7 +273,10 @@ def load_omissions(c, plan):
 
 def bind(d, live):
     import recovery as reg
-    verify(ROOT, read(ROOT/'installation.json')['extra'])
+    extras = read(ROOT/'installation.json')['extra']
+    if ROOT == ROUTE:
+        require(set(extras) == set(EXTRAS), 'Incomplete weather installation')
+    verify(ROOT, extras)
     c, atlas, plan = d.original_bind()
     condition, clock, weather = d.COND
     require(WEATHER[condition] == (clock, weather) and tuple(d.COND) in c.CONDITIONS and
@@ -277,6 +288,8 @@ def bind(d, live):
     c.BATCH = 288
     c.capture_runtime = lambda: (c.RUNTIME, profile)
     skip = load_omissions(c, plan)
+    import startup
+    require(Path(startup.__file__).resolve() == ROUTE/'startup.py', 'Unexpected startup policy')
     late = {k for k,p in plan.items() if p['station'] in ('station-14234','station-11449')}
     original = c.next_batch
     signature, crashes, centers, area = None, Counter(), set(), set()
@@ -317,11 +330,12 @@ def bind(d, live):
         reg.shared_hold = lambda: not handoff()
         reg.closeout = lambda job, controller: finish(job, controller, d, skip, crashes)
         reg.install_tracking(c, verifier, d.save)
+        startup.install(c, reg, d)
         reg.observe_workers(c, ROOT, ROUTE/'workers.py')
         send = c.send
         def publish(key, files):
             if key == 'catalog/plan':
-                names = [*EXTRAS,'variant_base.py','installation.json','queued.json']
+                names = [*extras,'variant_base.py','installation.json','queued.json']
                 files = {**files, **{name:ROOT/name for name in names}}
             return send(key, files)
         c.send = publish
