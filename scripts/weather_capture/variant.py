@@ -17,6 +17,7 @@ import tomllib
 BASE = Path(os.environ.get('LOCALAPPDATA', '.')) / 'GTAGeo'
 RAIN = BASE / 'static-rain-20261224'
 DAY = BASE / 'static-daylight-20261219'
+FOG = BASE / 'static-foggy-20261226'
 ARCHIVE = Path('E:/GTAGeo-data/road-runs/20m')
 ROUTE = Path(__file__).resolve().parent
 # A revised route for an already started job leaves catalog/plan and the
@@ -101,13 +102,47 @@ def prior_omissions(plan, rain):
     return crash_omissions(stations, rain['omitted'], history)
 
 
-def stage(key, stamp):
+def fog_closed():
+    """The fog dispatcher reports closed only after verifying the final catalog."""
+    return ((FOG/'coverage-closeout.json').is_file() and (FOG/'dispatch.json').is_file()
+            and (FOG/'status.json').is_file()
+            and read(FOG/'dispatch.json')['state'] == 'closed with omissions'
+            and read(FOG/'status.json')['state'] == 'paused after batch'
+            and not (FOG/'hold').exists() and not (FOG/'stop-after-batch').exists())
+
+
+def fog_route(plan, original):
+    """Include newly confirmed crash sites without changing the queued plan."""
+    report = read(FOG/'coverage-closeout.json')
+    archive = ARCHIVE/FOG.name/'catalog/closeout'
+    require(report == read(archive/'coverage-closeout.json')
+            and report['run'] == FOG.name and report['condition'] == '0630-foggy'
+            and report['source_sha256'] == read(ROOT/'queued.json')['source_sha256']
+            and report['verified'] == read(FOG/'status.json')['archived']
+            and report['requested'] == report['verified'] + len(report['omitted']) == len(plan)
+            and report['verified_files'] == 3*report['verified']
+            and set(report['files']) == {'index.json', 'quality.json', 'omissions.csv'},
+            'Fog signoff mismatch')
+    verify(archive, report['files'])
+    history = [('daylight', read(DAY/'regions.json')['crashes']),
+               ('1830-rain', read(RAIN/'regions.json')['crashes']),
+               ('0630-foggy', report['recorder_exits'])]
+    omitted = crash_omissions({p['station'] for p in plan.values()}, original, history)
+    skip = {name+'/2200-overcast': reason for name,reason in sorted(omitted.items())}
+    require(original.items() <= skip.items() and skip.keys() < plan.keys(), 'Invalid overcast exclusions')
+    return dict(run=FOG.name, closeout_sha256=digest(FOG/'coverage-closeout.json'), omitted=skip)
+
+
+def stage(key, stamp, after_fog=False):
     clock, weather = WEATHER[key]
     datetime.strptime(stamp, '%Y%m%d')
     run = f'static-{weather.lower()}-{stamp}'
     folder = BASE / run
     task = f'GTAGeo full {key} {TOTAL}'
     require(handoff() and not folder.exists() and not (ARCHIVE / run).exists(), 'Check existing jobs')
+    if after_fog:
+        require(key == '2200-overcast' and read(FOG/'queued.json')['conditions'] ==
+                [['0630-foggy', '06:30', 'FOGGY']], 'Expected overcast after fog')
     verify(RAIN, PINS)
     install = read(RAIN / 'installation.json')
     verify(RAIN, {**install['files'], **install['extra']})
@@ -115,6 +150,8 @@ def stage(key, stamp):
     require(prior == read(ARCHIVE / RAIN.name / 'catalog/closeout-20261226/coverage-closeout.json'),
             'Rain signoff changed')
     plan = read(RAIN / 'stations.json')
+    if after_fog:
+        require(read(FOG/'queued.json')['source_sha256'] == plan['source_sha256'], 'Different fog map')
     condition = [key, clock, weather]
     plan['conditions'] = [condition]
     skip = prior_omissions(plan, prior)
@@ -130,6 +167,16 @@ def stage(key, stamp):
     shutil.copy2(ROUTE/'startup.py', folder/'startup.py')
     # Only the private copies change. The deployment and hardware guards stay intact.
     src = (RAIN/'rain_base.py').read_text(encoding='utf-8')
+    if after_fog:
+        # Only this private, pinned dispatcher admits a partial pass. Leave a
+        # 64 MiB startup margin for staging/rechecking the ~22 MiB plan.
+        initial = 'shutil.disk_usage(ARCHIVE).free>=80*GIB'
+        restart = 'shutil.disk_usage(ARCHIVE).free<3*GIB'
+        require(src.count(initial) == src.count(restart) == 1, 'Unknown archive checks')
+        src = src.replace(initial, 'shutil.disk_usage(ARCHIVE).free>=2*GIB+64*2**20')
+        src = src.replace(restart, 'shutil.disk_usage(ARCHIVE).free<2*GIB+64*2**20')
+        src = src.replace('N = 18563\n', 'N = 18563\nAFTER_FOG = True\n', 1)
+        require('AFTER_FOG = True' in src, 'Missing handoff guard')
     src = src.replace(RAIN.name, run).replace('GTAGeo full 1830 rain 18563', task)
     src = src.replace('1830-rain', key).replace('18:30', clock).replace("'RAIN'", repr(weather))
     src = src.replace('rain_base.py', 'variant_base.py').replace('rain ', weather.lower()+' ')
@@ -150,10 +197,11 @@ def stage(key, stamp):
     d.save(folder/'installation.json', dict(files=d.inventory(), extra={n:digest(folder/n) for n in EXTRAS},
                                             source=PINS, timing=install['timing']))
     (folder/'events.log').touch()
+    policy = dict(after=FOG.name, reserve_bytes=2**31) if after_fog else {}
     d.save(folder/'queued.json', dict(run=run, stations=TOTAL, conditions=[condition], queued=d.now(),
              archive=str(ARCHIVE/run), source_sha256=plan['source_sha256'], training_release=False,
              installation_sha256=digest(folder/'installation.json'), priority='75% structure / 25% texture',
-             prior_crash_omissions=len(skip), task=task))
+             prior_crash_omissions=len(skip), task=task, **policy))
     print('Staged', run, condition, 'eligible', TOTAL-len(skip), 'prior crash omissions', len(skip))
 
 
@@ -290,6 +338,22 @@ def bind(d, live):
     skip = load_omissions(c, plan)
     import startup
     require(Path(startup.__file__).resolve() == ROUTE/'startup.py', 'Unexpected startup policy')
+    c.until_reserve = getattr(d, 'AFTER_FOG', False)
+    if c.until_reserve:
+        queued = read(ROOT/'queued.json')
+        require(condition == '2200-overcast' and queued['after'] == FOG.name
+                and queued['reserve_bytes'] == startup.RESERVE, 'Unexpected capture budget')
+        frozen = ROOT/'fog-handoff.json'
+        if live or frozen.exists() or fog_closed():
+            require(not live or fog_closed(), 'Fog still running')
+            route = fog_route(plan, skip)
+            if frozen.exists():
+                require(route == read(frozen), 'Fog handoff changed')
+            elif live:
+                require(not (ROOT/'started.json').exists(), 'Missing fog handoff')
+                d.save(frozen, route)
+            skip = route['omitted']
+    c.omissions = skip
     late = {k for k,p in plan.items() if p['station'] in ('station-14234','station-11449')}
     original = c.next_batch
     signature, crashes, centers, area = None, Counter(), set(), set()
@@ -302,6 +366,8 @@ def bind(d, live):
             centers, area = reg.regions(rows, crashes)
             signature = current
         defer = area | late
+        if live and c.until_reserve:
+            limit = min(limit, startup.available_rows(shutil.disk_usage(c.destination()).free))
         phase, items = choose_batch(original, rows, done, failures, retry, skip, defer, limit)
         if live:
             parked = set(skip) | {k for k,n in failures.items() if n >= 2}
@@ -327,7 +393,7 @@ def bind(d, live):
     if live:
         import verify_pilot_panoramas as verifier
         require(c.monitor.__globals__ is vars(verifier), 'Unexpected verifier')
-        reg.shared_hold = lambda: not handoff()
+        reg.shared_hold = lambda: not handoff() or (c.until_reserve and not fog_closed())
         reg.closeout = lambda job, controller: finish(job, controller, d, skip, crashes)
         reg.install_tracking(c, verifier, d.save)
         startup.install(c, reg, d)
@@ -336,7 +402,11 @@ def bind(d, live):
         def publish(key, files):
             if key == 'catalog/plan':
                 names = [*extras,'variant_base.py','installation.json','queued.json']
+                if c.until_reserve:
+                    names.append('fog-handoff.json')
                 files = {**files, **{name:ROOT/name for name in names}}
+            if c.until_reserve:
+                startup.check_publication(shutil.disk_usage(c.destination().parent).free, files)
             return send(key, files)
         c.send = publish
     return c, atlas, plan
@@ -344,7 +414,7 @@ def bind(d, live):
 
 def check(d):
     c, _, plan = bind(d, False)
-    skipped = set(read(ROUTE/'omissions.json'))
+    skipped = set(c.omissions)
     done, batches = set(), []
     while True:
         items = c.next_batch(plan, done, Counter(), set())
@@ -382,10 +452,17 @@ def check(d):
           'first',key,len(batches[0]),'max',max(map(len,batches)), read(ROOT/'profile.json')['name'])
 
 
+def disable(task):
+    subprocess.run(['schtasks.exe','/Change','/TN',task,'/Disable'], check=True,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 def run():
     require(os.environ.get('COMPUTERNAME') == 'O16W', 'Use O16W')
     if len(sys.argv)==4 and sys.argv[1]=='stage':
         return stage(*sys.argv[2:])
+    if len(sys.argv)==5 and sys.argv[1]=='stage' and sys.argv[4]=='--after-fog':
+        return stage(*sys.argv[2:4], after_fog=True)
     require(ROOT.parent == BASE and sys.argv[1:] in (['check'],['tick']), 'Use the installed job')
     if ROUTE != ROOT:
         sys.path.insert(0, str(ROOT))
@@ -395,7 +472,16 @@ def run():
     if sys.argv[1]=='check':
         return check(d)
     signed = ROOT/'coverage-closeout.json'
+    limited = getattr(d, 'AFTER_FOG', False)
+    paused = ROOT/'capacity-pause.json'
     if not signed.exists():
+        if limited:
+            if paused.exists():
+                return disable(d.TASK)
+            if (ROOT/'hold').exists() or (ROOT/'stop-after-batch').exists():
+                return d.status('paused')
+            if not fog_closed():
+                return d.status('waiting for fog closeout')
         if not handoff():
             return d.status('waiting for shared recorder handoff')
         d.bind = lambda: bind(d, True)
@@ -405,6 +491,8 @@ def run():
             d.main()
         finally:
             sys.stdout, sys.stderr = stdout, stderr
+        if limited and paused.exists():
+            return disable(d.TASK)
     if signed.exists():
         report = read(signed)
         c, _, plan = bind(d, False)
@@ -415,8 +503,7 @@ def run():
                 and report['verified']==read(ROOT/'status.json')['archived'], 'Closeout inconsistency')
         verify(archive, report['files'])
         d.status('closed with omissions',verified=report['verified'],omitted=len(report['omitted']))
-        subprocess.run(['schtasks.exe','/Change','/TN',d.TASK,'/Disable'], check=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
+        disable(d.TASK)
 
 
 if __name__ == '__main__':

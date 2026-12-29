@@ -12,10 +12,32 @@ LAUNCHER = Path.home() / 'Documents/Rockstar Games/Launcher/launcher.log'
 BLOCK = 'startup-block.json'
 SIGN_IN = 'waiting for Rockstar sign-in (code 133)'
 START_LIMIT = 180
+RESERVE = 2 * 2**30
+# Recent high-priority RGB/range pairs are typically 3 MiB, with a maximum
+# below 6 MiB. Shorten the last sessions and check the real bytes at publication.
+PAIR_BUDGET = 8 * 2**20
+SPACE_PAUSE = 'paused at E: space limit'
 
 
 class OfflineProfileError(RuntimeError):
     pass
+
+
+class ArchiveLimit(OSError):
+    """End a space-limited pass without treating a partial archive as complete."""
+
+
+def available_rows(free):
+    rows = (free - RESERVE) // PAIR_BUDGET
+    if rows < 1:
+        raise ArchiveLimit('Insufficient room for another station')
+    return min(288, rows)
+
+
+def check_publication(free, files):
+    # Also leave room for filesystem allocation and directory entries.
+    if free < RESERVE + sum(p.stat().st_size for p in files.values()) + 128 * 1024:
+        raise ArchiveLimit('Publication would exceed the archive budget')
 
 
 def launcher_events(path, since):
@@ -110,7 +132,10 @@ def run_weather(job, c, reg, sleep=time.sleep):
             return
         before = len(job.receipts)
         try:
-            if shutil.disk_usage(c.destination()).free < 2*c.GIB or shutil.disk_usage(c.ROOT).free < 8*c.GIB:
+            free = shutil.disk_usage(c.destination()).free
+            if getattr(c, 'until_reserve', False):
+                available_rows(free)
+            if free < 2*c.GIB or shutil.disk_usage(c.ROOT).free < 8*c.GIB:
                 raise OSError('Low space on archive or temporary drive')
             for path in list(c.READY.glob('station-*/*/capture.json')):
                 job.archive(job.plan[path.parent.relative_to(c.READY).as_posix()])
@@ -129,6 +154,16 @@ def run_weather(job, c, reg, sleep=time.sleep):
             (c.ROOT/BLOCK).unlink(missing_ok=True)
             job.capture()
             stalls = 0
+        except ArchiveLimit as exc:
+            # capture() has already restored the deployment. A staged pair, if
+            # any, stays in ready/ for normal verification on an explicit resume.
+            job.session, job.batch, job.retry_detail = None, [], None
+            job.status(SPACE_PAUSE)
+            c.save(c.ROOT/'capacity-pause.json', dict(
+                reason=str(exc), archived=len(job.receipts), reserve_bytes=RESERVE,
+                requested=len(job.plan), paused=time.time()))
+            c.event(f'{SPACE_PAUSE} with {len(job.receipts)} verified stations')
+            return
         except Exception as exc:
             c.event(traceback.format_exc())
             # The underlying capture has already closed its owned process and

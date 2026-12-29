@@ -48,13 +48,27 @@ The fog pass uses `static-foggy-20261226` and the condition `0630-foggy`. Its or
 
 The installed controller runs as `variant.py tick` under the signed-in user's scheduled task. For the already started December 26 fog pass, the task uses `route-v3/variant.py tick` to preserve the original installation, its signed inputs and the exact route-v2 exclusions. Newly staged jobs use the controller at their root. The existing Steam, battery, storage, deployment and recorder locks still apply. A hold or stop marker is respected at the next batch boundary. Final readback checks each saved pair and publishes the index, quality checks, omissions and coverage report under `catalog/closeout`. An omitted station never receives a receipt.
 
+## Space-limited 22:00 overcast pass
+
+The December 29 queue uses a separate scheduled task and the same priority order as rain and fog. These are the one-time setup commands for O16W.
+
+```powershell
+$python = '..\GTAGeo-O16W\.venv\Scripts\python.exe'
+& $python -B scripts\weather_capture\variant.py stage 2200-overcast 20261229 --after-fog
+& .\scripts\weather_capture\start-overcast.ps1 -Stamp 20261229
+```
+
+The task checks every three minutes and at login. It waits for the December 26 fog dispatcher to finish its final readback, matches the local report to the E: copy and verifies the index, quality report and omissions list. The controller combines the fog exit counts with earlier crash history and saves the effective exclusions in `fog-handoff.json` locally and under `catalog/plan` before starting GTA. The [overcast dashboard](http://127.0.0.1:8791/?weather=2200-overcast) shows the wait and subsequent progress.
+
+Only this mode replaces the 80 GiB initial capacity check. Startup needs 64 MiB above the 2 GiB E: reserve for the plan. Each batch allows up to 288 stations at 8 MiB per station above the reserve. The writer also checks the actual bytes before each transfer. At the limit the job saves `capacity-pause.json`, disables its task and keeps verified receipts and any staged files for later resumption. A space pause produces no coverage signoff.
+
 ## Story Mode startup
 
 The [weather startup guard](startup.py) starts its three-minute timer once the recorder identifies its own GTA process. A battery hold resets the timer. Selecting the first row hands control back to normal checkpoint monitoring. Capture retries wait 30 seconds and then at most 60 seconds. Storage interruptions retain their longer backoff. A failure before a station is selected never consumes a station attempt.
 
 On Rockstar error 133, the launcher cannot verify offline play. The guard checks for evidence from the current offline launch before leaving through the recorder's normal cleanup. The dashboard shows the sign-in requirement. The task saves `startup-block.json`, releases the recorder and waits across restarts.
 
-Sign in to the standalone Rockstar Games Launcher on O16W and exit it normally without launching GTA. The scheduled task checks every three minutes. A fresh sign-in window transitioning to the main window or exiting cleanly allows one offline launch attempt. If the launcher log format changes, an operator who has confirmed sign-in can place the exact blocked session name from `startup-block.json` in `retry-startup` at the job root. That request cannot release a later session's block. Neither method changes Story Mode launch flags, clears holds or bypasses verification.
+Sign in to the standalone Rockstar Games Launcher on O16W and leave it open without launching GTA. Closing it after signing in reproduced error 133 after the December 27 reboot. The scheduled task checks every three minutes. A fresh sign-in window transitioning to the main window or exiting cleanly allows one offline launch attempt. If the launcher log format changes, an operator who has confirmed sign-in can place the exact blocked session name from `startup-block.json` in `retry-startup` at the job root. That request cannot release a later session's block. Neither method changes Story Mode launch flags, clears holds or bypasses verification.
 
 An offline check of the installed fog job uses the same Python environment as above.
 

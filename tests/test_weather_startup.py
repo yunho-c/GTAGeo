@@ -113,6 +113,41 @@ class StartupTests(unittest.TestCase):
             d.execute(c, job.atlas, job.plan)
             execute.assert_called_once()
 
+    def test_bounded_batches_and_exact_publication_check(self):
+        reserve, pair = startup.RESERVE, startup.PAIR_BUDGET
+        self.assertEqual(startup.available_rows(reserve + pair*500), 288)
+        self.assertEqual(startup.available_rows(reserve + pair*4-1), 3)
+        self.assertEqual(startup.available_rows(reserve + pair), 1)
+        with self.assertRaises(startup.ArchiveLimit):
+            startup.available_rows(reserve + pair-1)
+        path = self.root/'panorama.jxl'
+        path.write_bytes(b'x'*32)
+        startup.check_publication(reserve + 128*1024 + 32, {'panorama.jxl':path})
+        with self.assertRaises(startup.ArchiveLimit):
+            startup.check_publication(reserve + 128*1024 + 31, {'panorama.jxl':path})
+
+    def test_capacity_pause_never_charges_retries_or_signs_off(self):
+        for at_boundary in (True, False):
+            job,c,reg,key = self.setup_loop()
+            c.until_reserve = True
+            job.receipts['done'] = {}
+            job.plan['done'] = {}
+            def limit():
+                job.session = self.session
+                (job.session/'active-row.txt').write_text('0')
+                raise startup.ArchiveLimit('external storage use')
+            job.capture.side_effect = limit
+            free = startup.RESERVE + (0 if at_boundary else 10*startup.PAIR_BUDGET)
+            with patch.object(startup.shutil, 'disk_usage', return_value=SimpleNamespace(free=free)):
+                startup.run_weather(job,c,reg,Mock(side_effect=AssertionError('retried')))
+            self.assertEqual(job.capture.call_count, int(not at_boundary))
+            job.status.assert_called_once_with(startup.SPACE_PAUSE)
+            self.assertFalse(job.failures)
+            reg.closeout.assert_not_called()
+            pause = self.root/'capacity-pause.json'
+            self.assertEqual(load(pause)['archived'],1)
+            pause.unlink()
+
     def test_no_row_timeout_has_bounded_delay_and_honors_stop(self):
         job, c, reg, key = self.setup_loop()
         def fail():

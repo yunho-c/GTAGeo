@@ -166,8 +166,14 @@ function render(s) {
   const paused = /paus|waiting|retrying|unresolved|error/.test(s.state);
   if (s.stale) msgs.push("Recorder last updated " + dayTime(s.updated) + ". Showing its last snapshot.");
   if (s.stopping) msgs.push("A pause is scheduled after this batch.");
+  if (s.state === "waiting for fog closeout") {
+    msgs.push("Overcast will start after the fog archive passes final verification. The recorder will keep 2 GiB free on the E: drive.");
+  }
+  if (s.state === "paused at E: space limit") {
+    msgs.push("Capture stopped to keep 2 GiB free on the E: drive. Verified stations are saved. The remaining stations are still pending.");
+  }
   if (s.state === "waiting for Rockstar sign-in (code 133)") {
-    msgs.push("Rockstar could not verify offline play. Sign in to Rockstar Games Launcher on O16W, then exit the launcher without starting GTA. Capture will retry automatically.");
+    msgs.push("Rockstar could not verify offline play. Sign in to Rockstar Games Launcher on O16W and leave it open without starting GTA. Capture will retry automatically.");
   }
   if (s.state === "retrying Story Mode startup") {
     msgs.push("Story Mode did not reach the first station. Check the launcher on O16W. No station retry was charged.");

@@ -25,6 +25,48 @@ EXPECTED = {
 
 
 class WeatherCaptureTests(unittest.TestCase):
+    def test_after_fog_waits_for_signed_closed_catalog_and_preserves_exclusions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            root, fog, rain, day, archive = (base/name for name in ('overcast','fog','rain','day','archive'))
+            catalog = archive/fog.name/'catalog/closeout'
+            for path in (root,fog,rain,day,catalog):
+                path.mkdir(parents=True)
+            def save(p, obj):
+                p.write_text(json.dumps(obj))
+            save(root/'queued.json', {'source_sha256':'same-map'})
+            save(day/'regions.json', {'crashes':{'second/daylight':1}})
+            save(rain/'regions.json', {'crashes':{}})
+            save(fog/'status.json', {'state':'paused after batch', 'archived':2})
+            save(fog/'dispatch.json', {'state':'dispatching'})
+            files = {}
+            for name in ('index.json','quality.json','omissions.csv'):
+                (catalog/name).write_text('content')
+                files[name] = variant.digest(catalog/name)
+            plan = {k+'/2200-overcast':dict(station=k) for k in ('tunnel','second','third')}
+            original = {'tunnel/2200-overcast':'crash_prone_tunnel'}
+            report = dict(run=fog.name, condition='0630-foggy', requested=3, verified=2, verified_files=6,
+                          omitted={'tunnel/0630-foggy':'crash_prone_tunnel'}, files=files, source_sha256='same-map',
+                          recorder_exits={'second/0630-foggy':1,'third/0630-foggy':1})
+            with patch.multiple(variant, ROOT=root, FOG=fog, DAY=day, RAIN=rain, ARCHIVE=archive):
+                self.assertFalse(variant.fog_closed())
+                save(fog/'coverage-closeout.json',report)
+                save(catalog/'coverage-closeout.json',report)
+                self.assertFalse(variant.fog_closed())
+                save(fog/'dispatch.json',{'state':'closed with omissions'})
+                self.assertTrue(variant.fog_closed())
+                (fog/'hold').touch()
+                self.assertFalse(variant.fog_closed())
+                (fog/'hold').unlink()
+                expected = {**original, 'second/2200-overcast':'recorder_exit'}
+                self.assertEqual(variant.fog_route(plan,original)['omitted'],expected)
+                (catalog/'quality.json').write_text('changed')
+                with self.assertRaisesRegex(ValueError,'Changed file'):
+                    variant.fog_route(plan,original)
+                save(catalog/'coverage-closeout.json',dict(report, verified=1))
+                with self.assertRaisesRegex(ValueError,'signoff mismatch'):
+                    variant.fog_route(plan,original)
+
     def test_repeat_exits_follow_station_across_weather_without_skipping_one_offs(self):
         stations = {f"station-{i:05}" for i in range(1, 8)}
         rain = {"station-00001/1830-rain": "crash_prone_tunnel",
